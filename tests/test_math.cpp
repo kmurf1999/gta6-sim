@@ -114,13 +114,23 @@ TEST_CASE("Seqlock single-thread and concurrent torn-read stress test", "[math][
     REQUIRE(out.seq == 42ULL);
     REQUIRE(out.tail_tag == ~42ULL);
 
+    std::atomic<bool> reader_started{false};
     std::atomic<bool> stop{false};
     std::atomic<std::uint64_t> reader_reads{0};
     std::atomic<std::uint64_t> torn_count{0};
 
     std::thread writer([&]() {
-        for (std::uint64_t s = 43; s <= 150042ULL; ++s) {
+        while (!reader_started.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        std::uint64_t s = 43;
+        for (; s <= 150042ULL; ++s) {
             lock.write(make_payload(s));
+        }
+        while (reader_reads.load(std::memory_order_relaxed) < 64ULL) {
+            lock.write(make_payload(s));
+            ++s;
+            std::this_thread::yield();
         }
         stop.store(true, std::memory_order_release);
     });
@@ -128,6 +138,7 @@ TEST_CASE("Seqlock single-thread and concurrent torn-read stress test", "[math][
     std::thread reader([&]() {
         MultiWordPayload snap{};
         std::uint64_t prev_seq = 0;
+        reader_started.store(true, std::memory_order_release);
         while (!stop.load(std::memory_order_acquire)) {
             if (lock.try_read(snap)) {
                 reader_reads.fetch_add(1, std::memory_order_relaxed);
@@ -156,7 +167,7 @@ TEST_CASE("Seqlock single-thread and concurrent torn-read stress test", "[math][
     reader.join();
 
     REQUIRE(torn_count.load() == 0);
-    REQUIRE(reader_reads.load() > 0);
+    REQUIRE(reader_reads.load() >= 64ULL);
 }
 
 TEST_CASE("ButterworthLPF frequency response and invalid input safety", "[math][lpf]") {
