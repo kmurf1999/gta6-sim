@@ -1,0 +1,86 @@
+# AWD stage rally baseline class (long travel, short close-ratio gearing).
+
+[meta]
+name = "Stage Rally Class"
+class = "rally"
+
+[chassis]
+mass_kg = 1320.0
+inertia_pitch_kgm2 = 1950.0
+inertia_roll_kgm2 = 480.0
+inertia_yaw_kgm2 = 2150.0
+wheelbase_m = 2.54
+track_front_m = 1.60
+track_rear_m = 1.60
+cg_height_m = 0.46
+front_weight_bias = 0.53
+aero_cd_a = 0.78
+aero_cl_a_front = 0.25
+aero_cl_a_rear = 0.45
+
+[suspension]
+spring_front_n_m = 42000.0
+spring_rear_n_m = 38000.0
+damper_bump_front_ns_m = 4100.0
+damper_rebound_front_ns_m = 5900.0
+damper_bump_rear_ns_m = 3900.0
+damper_rebound_rear_ns_m = 5600.0
+arb_front_nm_rad = 13000.0
+arb_rear_nm_rad = 11000.0
+travel_front_m = 0.22
+travel_rear_m = 0.23
+
+[tires]
+model = "brush"
+radius_front_m = 0.325
+radius_rear_m = 0.325
+mu_peak = 1.05
+mu_slide = 0.88
+cornering_stiffness_front_n_rad = 82000.0
+cornering_stiffness_rear_n_rad = 85000.0
+long_stiffness_n = 105000.0
+relaxation_length_m = 0.32
+load_sensitivity = 0.08
+
+[drivetrain]
+layout = "awd"
+diff_type = "lsd"
+idle_rpm = 1100.0
+redline_rpm = 7800.0
+max_rpm = 8100.0
+engine_inertia_kgm2 = 0.17
+final_drive = 4.22
+awd_front_split = 0.45
+lsd_preload_nm = 120.0
+lsd_power_lock = 0.70
+lsd_coast_lock = 0.45
+gear_ratios = [3.08, 2.15, 1.60, 1.26, 1.02, 0.85]
+reverse_ratio = 3.10
+shift_time_s = 0.055
+torque_curve_nm = [
+  [1200, 230],
+  [3000, 410],
+  [5000, 470],
+  [6800, 445],
+  [7800, 385]
+]
+
+[brakes]
+max_torque_nm = 4800.0
+bias_front = 0.56
+abs_enabled = false
+abs_slip_target = 0.18
+
+[steering]
+max_wheel_angle_deg = 270.0
+max_road_wheel_deg = 32.0
+steer_ratio = 11.2
+ackermann = 0.30
+pneumatic_trail_m = 0.030
+mechanical_trail_m = 0.024
+
+[ffb]
+gain = 0.90
+lpf_cutoff_hz = 56.0
+slew_rate_per_s = 16.0
+damper_gain = 0.14

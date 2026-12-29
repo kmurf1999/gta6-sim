@@ -1,0 +1,15 @@
+# Sparse per-car override inheriting from configs/classes/gt3.toml.
+
+[meta]
+model_hash = 0x4A19B2C3
+name = "Example GT3 Coupe"
+class = "gt3"
+
+[chassis]
+mass_kg = 1245.0
+
+[brakes]
+bias_front = 0.585
+
+[ffb]
+gain = 0.92

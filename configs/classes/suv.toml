@@ -1,0 +1,85 @@
+# Heavy AWD utility / performance SUV baseline class.
+
+[meta]
+name = "Performance SUV Class"
+class = "suv"
+
+[chassis]
+mass_kg = 2180.0
+inertia_pitch_kgm2 = 3850.0
+inertia_roll_kgm2 = 1020.0
+inertia_yaw_kgm2 = 4150.0
+wheelbase_m = 2.92
+track_front_m = 1.66
+track_rear_m = 1.67
+cg_height_m = 0.66
+front_weight_bias = 0.54
+aero_cd_a = 1.05
+aero_cl_a_front = 0.02
+aero_cl_a_rear = 0.06
+
+[suspension]
+spring_front_n_m = 56000.0
+spring_rear_n_m = 54000.0
+damper_bump_front_ns_m = 3900.0
+damper_rebound_front_ns_m = 5600.0
+damper_bump_rear_ns_m = 3800.0
+damper_rebound_rear_ns_m = 5400.0
+arb_front_nm_rad = 21000.0
+arb_rear_nm_rad = 17000.0
+travel_front_m = 0.19
+travel_rear_m = 0.20
+
+[tires]
+model = "brush"
+radius_front_m = 0.385
+radius_rear_m = 0.385
+mu_peak = 0.98
+mu_slide = 0.80
+cornering_stiffness_front_n_rad = 94000.0
+cornering_stiffness_rear_n_rad = 98000.0
+long_stiffness_n = 115000.0
+relaxation_length_m = 0.42
+load_sensitivity = 0.09
+
+[drivetrain]
+layout = "awd"
+diff_type = "lsd"
+idle_rpm = 750.0
+redline_rpm = 6200.0
+max_rpm = 6500.0
+engine_inertia_kgm2 = 0.30
+final_drive = 3.23
+awd_front_split = 0.42
+lsd_preload_nm = 55.0
+lsd_power_lock = 0.35
+lsd_coast_lock = 0.20
+gear_ratios = [4.71, 3.14, 2.11, 1.67, 1.29, 1.00, 0.84, 0.67]
+reverse_ratio = 3.30
+shift_time_s = 0.14
+torque_curve_nm = [
+  [1000, 340],
+  [2200, 520],
+  [4000, 580],
+  [5400, 530],
+  [6200, 450]
+]
+
+[brakes]
+max_torque_nm = 5200.0
+bias_front = 0.63
+abs_enabled = true
+abs_slip_target = 0.15
+
+[steering]
+max_wheel_angle_deg = 450.0
+max_road_wheel_deg = 36.0
+steer_ratio = 15.5
+ackermann = 0.42
+pneumatic_trail_m = 0.025
+mechanical_trail_m = 0.020
+
+[ffb]
+gain = 0.78
+lpf_cutoff_hz = 48.0
+damper_gain = 0.18

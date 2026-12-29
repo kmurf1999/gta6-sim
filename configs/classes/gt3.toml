@@ -1,0 +1,83 @@
+# FIA GT3-spec endurance race car class.
+
+[meta]
+name = "GT3 Race Class"
+class = "gt3"
+
+[chassis]
+mass_kg = 1280.0
+inertia_pitch_kgm2 = 1850.0
+inertia_roll_kgm2 = 430.0
+inertia_yaw_kgm2 = 2100.0
+wheelbase_m = 2.63
+track_front_m = 1.66
+track_rear_m = 1.64
+cg_height_m = 0.36
+front_weight_bias = 0.48
+aero_cd_a = 0.92
+aero_cl_a_front = 0.85
+aero_cl_a_rear = 1.45
+
+[suspension]
+spring_front_n_m = 145000.0
+spring_rear_n_m = 135000.0
+damper_bump_front_ns_m = 6200.0
+damper_rebound_front_ns_m = 9500.0
+damper_bump_rear_ns_m = 5800.0
+damper_rebound_rear_ns_m = 8800.0
+arb_front_nm_rad = 38000.0
+arb_rear_nm_rad = 30000.0
+travel_front_m = 0.08
+travel_rear_m = 0.09
+
+[tires]
+model = "brush"
+radius_front_m = 0.335
+radius_rear_m = 0.350
+mu_peak = 1.52
+mu_slide = 1.24
+cornering_stiffness_front_n_rad = 175000.0
+cornering_stiffness_rear_n_rad = 190000.0
+long_stiffness_n = 210000.0
+relaxation_length_m = 0.24
+load_sensitivity = 0.10
+
+[drivetrain]
+layout = "rwd"
+diff_type = "lsd"
+idle_rpm = 1200.0
+redline_rpm = 8200.0
+max_rpm = 8500.0
+engine_inertia_kgm2 = 0.16
+final_drive = 3.45
+lsd_preload_nm = 90.0
+lsd_power_lock = 0.60
+lsd_coast_lock = 0.40
+gear_ratios = [2.95, 2.12, 1.62, 1.29, 1.07, 0.92]
+shift_time_s = 0.045
+torque_curve_nm = [
+  [1500, 310],
+  [3500, 440],
+  [5800, 540],
+  [7400, 525],
+  [8200, 470]
+]
+
+[brakes]
+max_torque_nm = 6200.0
+bias_front = 0.60
+abs_enabled = true
+abs_slip_target = 0.11
+
+[steering]
+max_wheel_angle_deg = 270.0
+max_road_wheel_deg = 28.0
+steer_ratio = 11.5
+ackermann = 0.25
+pneumatic_trail_m = 0.032
+mechanical_trail_m = 0.026
+
+[ffb]
+gain = 0.95
+lpf_cutoff_hz = 60.0
+slew_rate_per_s = 16.0

@@ -1,0 +1,10 @@
+build/
+out/
+.cache/
+graphify-out/
+.graphify*
+*.pdb
+*.asi
+*.dll
+*.exe
+third_party/vise/include/*.h*
