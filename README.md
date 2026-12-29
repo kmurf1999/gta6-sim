@@ -1,5 +1,7 @@
 # gta6-sim
 
+**Status:** Milestones 0–2 **Complete** (Linux verified: 38/38 Catch2 tests, 35,074 assertions, 0 warnings) | **Next:** Milestone 3 — Windows Live Bring-Up (`1.0.2.1`)
+
 Standalone all-in-one driving simulation and Logitech G920 force-feedback mod for **GTA VI (`1.0.2.1` Scarlett build)** running on `vodka-continued` / `LarpCity` / `VIctory` via **VISE** (`letilav0/VISE` C11/C++20 ABI).
 
 ## Project Goals
@@ -13,12 +15,23 @@ Standalone all-in-one driving simulation and Logitech G920 force-feedback mod fo
 ## Architecture Summary
 
 - `src/math/`: `Vec3`, `Quat`, `Mat3`, wait-free/lock-free `Seqlock<T>`, and 2nd-order `ButterworthLPF`.
-- `src/adapter/`: Platform-agnostic `IGameAdapter` boundary (`VehicleSnapshot`, `PhysicsCommand`, `DrivetrainCommand`, `ControlOverride`, `HandlingOverride`, `HudDrawList`). Zero Windows/VISE headers leak into core simulation code.
-- `src/input/`: Platform-agnostic `IWheelInputBackend` (`WheelInputSnapshot`, `FfbCommand`, `PovDir`) cleanly separating DirectInput8 from `sim_core`.
 - `src/config/`: Zero-dependency TOML subset parser, trivially copyable `CarConfigPod` / `G920HardwareConfig`, physical invariant validation, and `HotReloadCarConfig` double-buffered store.
-- `configs/`: Starter global defaults, G920 hardware calibration, vehicle classes (`sports_modern`, `gt3`, `muscle_classic`), and per-car overrides.
+- `src/sim_core/`: 480 Hz 6-DOF vehicle solver (`VehicleSolver`), Modified Brush & Pacejka tire models with relaxation ODE & load sensitivity, Open/LSD/Locked differentials & ABS (`Drivetrain`), and sequential/automatic `GearboxFsm`.
+- `src/ffb_core/`: 160 Hz 3:1 decimated `FfbProcessor` (aligning torque + kerb jolt, Butterworth LPF, slew-rate limiter, soft-knee saturation, 900° soft-lock) and 2-column `WheelCheck` LUT loader.
+- `src/camera_core/`: `CameraController` for critically damped FPV D-pad POV glances, speed-gated rear-slip look-ahead, and 1:1 cabin steering wheel angle calculation.
+- `src/hud_model/`: `HudBuilder` emitting bounded, trivially copyable `HudDrawList` primitives for FrameGen-safe 2D overlay rendering.
+- `src/runtime/`: `SimController` orchestrating fixed 480 Hz physics stepping, 3:1 FFB decimation, camera/cabin wheel updates, HUD submission, and hot-reload config polling.
+- `src/adapter/`: Platform-agnostic `IGameAdapter` boundary (`VehicleSnapshot`, `PhysicsCommand`, `DrivetrainCommand`, `ControlOverride`, `HandlingOverride`, `HudDrawList`), 6-DOF `MockGameAdapter`, and Windows `ViseGameAdapter` + `1.0.2.1` RVA skeleton.
+- `src/input/`: Platform-agnostic `IWheelInputBackend`, `G920Conditioner` (deadzones, 3-point rubber brake curve, 40 ms paddle debounce), `MockWheelBackend`, and Windows `DInput8G920Backend` skeleton.
+- `configs/`: `global_defaults.toml`, `hardware/g920_default.toml`, all 6 vehicle class configs (`gt3`, `sports_modern`, `muscle_classic`, `sedan`, `suv`, `rally`), and `cars/example_gt3_coupe.toml`.
+- `tools/sim_runner.cpp` & `tests/`: Offline 6-DOF maneuver CLI (`skidpad`, `step_steer`, `trail_brake`, `slope_hold`, `accel_shift`, `kerb_strike`) and Catch2 unit/maneuver test suites.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/WINDOWS_RE_PLAYBOOK.md](docs/WINDOWS_RE_PLAYBOOK.md) for full details.
+## Documentation & Handoff
+
+- [plans/MILESTONES.md](plans/MILESTONES.md) — Authoritative Milestones 0–4 tracker, verification baseline, and acceptance gates.
+- [plans/WINDOWS_HANDOFF.md](plans/WINDOWS_HANDOFF.md) — "Start Here on Windows" build, deployment, G920 Day-1 checklist, and agent starter prompt.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Core boundaries, 480/160 Hz decimation, FFB pipeline, and lock-free hot-reload design.
+- [docs/WINDOWS_RE_PLAYBOOK.md](docs/WINDOWS_RE_PLAYBOOK.md) — GTA VI `1.0.2.1` RVA table, RAGE 9 ECS notes, and free Windows MCP RE stack.
 
 ## Linux Build & Tests
 
