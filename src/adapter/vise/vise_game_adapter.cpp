@@ -2154,7 +2154,8 @@ void ViseGameAdapter::begin_tick(double dt_s,
         disarmed_veh_lo_ = 0ULL;
         left_blinker_on_ = false;
         right_blinker_on_ = false;
-        if (natives_supported_ && !cached_vehicle_excluded_ && last_veh_handle_lo_ != 0ULL) {
+        if (auto_car_fpv_ && natives_supported_ && !cached_vehicle_excluded_ &&
+            last_veh_handle_lo_ != 0ULL) {
             const ::vise::game::NativeInvoker inv_exit(host);
             if (inv_exit.ready()) {
                 (void)inv_exit.invoke_void(
@@ -2446,7 +2447,10 @@ void ViseGameAdapter::begin_tick(double dt_s,
                                       false,
                                       false,
                                       static_cast<std::int32_t>(4));
-                (void)inv.invoke_void(::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, true);
+                if (auto_car_fpv_) {
+                    (void)inv.invoke_void(
+                        ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, true);
+                }
                 disarmed_veh_lo_ = vh.lo;
             }
         }
@@ -3265,6 +3269,21 @@ bool ViseGameAdapter::give_max_wallet_cash(std::int64_t& out_new_balance) noexce
                   static_cast<long long>(*res));
     log(LogLevel::Info, buf);
     return true;
+}
+
+bool ViseGameAdapter::is_model_in_cdimage(std::uint64_t model_hash64) const noexcept {
+    if (model_hash64 == 0ULL || !initialized_.load(std::memory_order_acquire) || !natives_supported_) {
+        return false;
+    }
+    const vise_host_api_v1* host_raw = as_host_api(api_);
+    if (host_raw == nullptr) {
+        return false;
+    }
+    const ::vise::game::NativeInvoker inv(host_raw);
+    if (!inv.ready()) {
+        return false;
+    }
+    return inv.call<bool>(::vise::natives::STREAMING::IS_MODEL_IN_CDIMAGE, model_hash64);
 }
 
 void ViseGameAdapter::set_wheel_aux_controls(bool horn,

@@ -97,7 +97,9 @@ const DIDATAFORMAT kDiJoystick2DataFormat = {
 
 struct EnumContext {
     GUID instance_guid{};
+    std::uint16_t vendor_id = 0;
     std::uint16_t product_id = 0;
+    bool known_match = false;
     bool found = false;
 };
 
@@ -106,20 +108,34 @@ struct FindHwndContext {
     HWND found = nullptr;
 };
 
-BOOL CALLBACK enum_g920_callback(LPCDIDEVICEINSTANCEW inst, LPVOID ctx_ptr) noexcept {
+// Two-tier DirectInput8 wheel enumeration:
+//   1. Prefer any known racing wheel in kWheelProfiles[] (Logitech, Thrustmaster, Fanatec, MOZA,
+//      Simagic, Simucube, CAMMUS) — stops immediately on a known match.
+//   2. Otherwise remember the first attached DI8DEVTYPE_DRIVING device as a generic FFB fallback
+//      so future/unlisted wheels plug and play without requiring a code rebuild.
+BOOL CALLBACK enum_wheel_callback(LPCDIDEVICEINSTANCEW inst, LPVOID ctx_ptr) noexcept {
     if (inst == nullptr || ctx_ptr == nullptr) {
         return DIENUM_CONTINUE;
     }
+    auto* ctx = static_cast<EnumContext*>(ctx_ptr);
     const std::uint32_t vid_pid = static_cast<std::uint32_t>(inst->guidProduct.Data1);
     const std::uint16_t vid = static_cast<std::uint16_t>(vid_pid & 0xFFFFU);
     const std::uint16_t pid = static_cast<std::uint16_t>((vid_pid >> 16U) & 0xFFFFU);
-    if (vid == DInput8G920Backend::kLogitechVid &&
-        DInput8G920Backend::is_supported_logitech_wheel_pid(pid)) {
-        auto* ctx = static_cast<EnumContext*>(ctx_ptr);
+    if (is_known_wheel_vid_pid(vid, pid)) {
         ctx->instance_guid = inst->guidInstance;
+        ctx->vendor_id = vid;
         ctx->product_id = pid;
+        ctx->known_match = true;
         ctx->found = true;
         return DIENUM_STOP;
+    }
+    const DWORD dev_type = GET_DIDEVICE_TYPE(inst->dwDevType);
+    if (!ctx->found && dev_type == DI8DEVTYPE_DRIVING) {
+        ctx->instance_guid = inst->guidInstance;
+        ctx->vendor_id = vid;
+        ctx->product_id = pid;
+        ctx->known_match = false;
+        ctx->found = true;
     }
     return DIENUM_CONTINUE;
 }
@@ -211,6 +227,7 @@ struct DInput8G920Backend::Impl {
     bool ffb_started = false;
     bool damper_started = false;
     bool leds_were_on = false;
+    WheelDeviceProfile active_profile = kGenericFfbWheelProfile;
 
     // Official Logitech Steering Wheel SDK v9.1.1 DirectInput Escape payload (LogiPlayLedsDInput).
     // Serialized cleanly inside Logitech G HUB's DirectInput driver on the same IDirectInputDevice8
@@ -309,8 +326,10 @@ struct DInput8G920Backend::Impl {
         }
     }
 
-    bool open_device(HWND hwnd, bool background_coop, std::uint16_t& out_pid) noexcept {
-        out_pid = 0U;
+    bool open_device(HWND hwnd,
+                     bool background_coop,
+                     WheelDeviceProfile& out_profile) noexcept {
+        out_profile = kGenericFfbWheelProfile;
         if (di8 == nullptr) {
             return false;
         }
@@ -321,7 +340,7 @@ struct DInput8G920Backend::Impl {
 
         EnumContext ctx{};
         if (FAILED(di8->EnumDevices(DI8DEVCLASS_GAMECTRL,
-                                    enum_g920_callback,
+                                    enum_wheel_callback,
                                     &ctx,
                                     DIEDFL_ATTACHEDONLY)) ||
             !ctx.found) {
@@ -347,7 +366,8 @@ struct DInput8G920Backend::Impl {
             release_device();
             return false;
         }
-        out_pid = ctx.product_id;
+        out_profile = find_wheel_profile(ctx.vendor_id, ctx.product_id);
+        active_profile = out_profile;
 
         // Normalize steering and pedal axes to [0, 65535].
         set_axis_range_0_65535(device, DIJOFS_X);
@@ -486,6 +506,10 @@ std::int32_t DInput8G920Backend::last_led_escape_hr() const noexcept {
     return last_led_escape_hr_.load(std::memory_order_acquire);
 }
 
+bool DInput8G920Backend::poll_device_profile(WheelDeviceProfile& out) const noexcept {
+    return profile_seqlock_.try_read(out);
+}
+
 bool DInput8G920Backend::poll_ffb_diagnostics(ffb::FfbDiagnostics& out) const noexcept {
     return ffb_diag_seqlock_.try_read(out);
 }
@@ -560,12 +584,12 @@ bool DInput8G920Backend::initialize() {
     }
 
     impl_ = impl;
-    std::uint16_t detected_pid = 0U;
+    WheelDeviceProfile detected_profile{};
     const bool opened_now =
         impl_->open_device(static_cast<HWND>(target_hwnd_.load(std::memory_order_acquire)),
                            background_coop_.load(std::memory_order_acquire),
-                           detected_pid);
-    (void)detected_pid;
+                           detected_profile);
+    profile_seqlock_.write(opened_now ? detected_profile : kGenericFfbWheelProfile);
     connected_.store(opened_now, std::memory_order_release);
 
     running_.store(true, std::memory_order_release);
@@ -617,6 +641,8 @@ void DInput8G920Backend::worker_loop() noexcept {
     config::CarConfigPod car_cfg{};
     config::G920HardwareConfig hw{};
     RpmLedTarget led_tgt{};
+    WheelDeviceProfile active_profile =
+        (impl_ != nullptr) ? impl_->active_profile : kGenericFfbWheelProfile;
     std::uint64_t last_cmd_seq = 0ULL;
     std::uint64_t last_cmd_change_us = 0ULL;
     std::uint64_t last_led_send_us = 0ULL;
@@ -635,15 +661,17 @@ void DInput8G920Backend::worker_loop() noexcept {
             next_tick = now_tp + kLoopPeriod;
         }
         if (impl_->device == nullptr) {
-            std::uint16_t detected_pid = 0U;
+            WheelDeviceProfile detected_profile{};
             const bool opened = impl_->open_device(
                 static_cast<HWND>(target_hwnd_.load(std::memory_order_acquire)),
                 background_coop_.load(std::memory_order_acquire),
-                detected_pid);
-            (void)detected_pid;
+                detected_profile);
             auto_detected_brake_axis = false;
             connected_.store(opened, std::memory_order_release);
             if (!opened) {
+                active_profile = kGenericFfbWheelProfile;
+                profile_seqlock_.write(active_profile);
+                rpm_leds_supported_.store(false, std::memory_order_release);
                 input_seqlock_.write(WheelInputSnapshot{});
                 G920RawDiagnostics diag{};
                 diag.invert_ffb = invert_ffb_.load(std::memory_order_acquire);
@@ -653,6 +681,8 @@ void DInput8G920Backend::worker_loop() noexcept {
                 backoff_ms = std::min(backoff_ms * 2U, 500U);
                 continue;
             }
+            active_profile = detected_profile;
+            profile_seqlock_.write(active_profile);
             backoff_ms = 20U;
         }
 
@@ -825,24 +855,28 @@ void DInput8G920Backend::worker_loop() noexcept {
             }
         }
 
-        // Official Logitech DirectInput Escape RPM LEDs (20 Hz while driving, immediate off on exit).
-        (void)rpm_led_seqlock_.try_read(led_tgt);
-        if (led_tgt.active) {
-            if (!impl_->leds_were_on ||
-                (raw.timestamp_us >= last_led_send_us &&
-                 (raw.timestamp_us - last_led_send_us) >= kLedUpdatePeriodUs)) {
-                const HRESULT led_hr = impl_->send_rpm_leds(
-                    led_tgt.current_rpm, led_tgt.first_led_rpm, led_tgt.redline_rpm);
+        // Official Logitech DirectInput Escape RPM LEDs (only on Logitech wheels supporting it).
+        if (active_profile.supports_logitech_escape_leds) {
+            (void)rpm_led_seqlock_.try_read(led_tgt);
+            if (led_tgt.active) {
+                if (!impl_->leds_were_on ||
+                    (raw.timestamp_us >= last_led_send_us &&
+                     (raw.timestamp_us - last_led_send_us) >= kLedUpdatePeriodUs)) {
+                    const HRESULT led_hr = impl_->send_rpm_leds(
+                        led_tgt.current_rpm, led_tgt.first_led_rpm, led_tgt.redline_rpm);
+                    last_led_send_us = raw.timestamp_us;
+                    last_led_escape_hr_.store(static_cast<std::int32_t>(led_hr),
+                                              std::memory_order_release);
+                    rpm_leds_supported_.store(SUCCEEDED(led_hr), std::memory_order_release);
+                    impl_->leds_were_on = SUCCEEDED(led_hr);
+                }
+            } else if (impl_->leds_were_on) {
+                (void)impl_->send_rpm_leds(0.0f, 1000.0f, 8000.0f);
+                impl_->leds_were_on = false;
                 last_led_send_us = raw.timestamp_us;
-                last_led_escape_hr_.store(static_cast<std::int32_t>(led_hr),
-                                          std::memory_order_release);
-                rpm_leds_supported_.store(SUCCEEDED(led_hr), std::memory_order_release);
-                impl_->leds_were_on = SUCCEEDED(led_hr);
             }
-        } else if (impl_->leds_were_on) {
-            (void)impl_->send_rpm_leds(0.0f, 1000.0f, 8000.0f);
-            impl_->leds_were_on = false;
-            last_led_send_us = raw.timestamp_us;
+        } else {
+            rpm_leds_supported_.store(false, std::memory_order_release);
         }
 
         G920RawDiagnostics diag{};

@@ -80,6 +80,11 @@ struct PluginState {
     gta6sim::input::dinput8::DInput8G920Backend wheel{};
     gta6sim::audio::TireAudioSynth tire_audio{};
     bool led_escape_logged = false;
+    std::uint32_t active_wheel_vid_pid = 0U;
+    gta6sim::input::WheelDeviceProfile active_wheel_profile =
+        gta6sim::input::kGenericFfbWheelProfile;
+    std::uint64_t installed_addon_mask = 0ULL;
+    bool addon_probe_done = false;
     std::unique_ptr<gta6sim::runtime::SimController> controller{};
     std::chrono::steady_clock::time_point last_tick{};
     std::uint32_t frame_counter = 0;
@@ -474,6 +479,20 @@ void process_pending_hotkeys(PluginState& st) {
     }
     if ((keys & kKeyToggleSpawner) != 0U) {
         const bool next = !st.spawn_menu_open.load(std::memory_order_acquire);
+        if (next) {
+            // Re-probe conditional add-on cars (e.g. Mercedes-AMG GT 63) when opening F5 so
+            // add-ons appear only when actually installed in the game's streaming table.
+            std::uint64_t mask = 0ULL;
+            for (std::size_t i = 0; i < gta6sim::config::kSpawnCarCount; ++i) {
+                if (gta6sim::config::kSpawnCarCatalog[i].is_addon &&
+                    st.adapter.is_model_in_cdimage(
+                        gta6sim::config::kSpawnCarCatalog[i].model_hash64)) {
+                    mask |= (1ULL << i);
+                }
+            }
+            st.installed_addon_mask = mask;
+            st.addon_probe_done = true;
+        }
         st.spawn_menu_open.store(next, std::memory_order_release);
         if (next) {
             st.mod_menu_open.store(false, std::memory_order_release);
@@ -536,8 +555,8 @@ void process_pending_hotkeys(PluginState& st) {
     if ((keys & kKeyMenuUp) != 0U) {
         if (spawn_open_now) {
             const auto cat = static_cast<gta6sim::config::SpawnCategory>(st.spawner_category);
-            const std::int32_t count =
-                static_cast<std::int32_t>(gta6sim::config::count_cars_in_category(cat));
+            const std::int32_t count = static_cast<std::int32_t>(
+                gta6sim::config::count_cars_in_category(cat, st.installed_addon_mask));
             if (count > 0) {
                 st.spawner_selected_entry = (st.spawner_selected_entry + count - 1) % count;
             }
@@ -552,8 +571,8 @@ void process_pending_hotkeys(PluginState& st) {
     if ((keys & kKeyMenuDown) != 0U) {
         if (spawn_open_now) {
             const auto cat = static_cast<gta6sim::config::SpawnCategory>(st.spawner_category);
-            const std::int32_t count =
-                static_cast<std::int32_t>(gta6sim::config::count_cars_in_category(cat));
+            const std::int32_t count = static_cast<std::int32_t>(
+                gta6sim::config::count_cars_in_category(cat, st.installed_addon_mask));
             if (count > 0) {
                 st.spawner_selected_entry = (st.spawner_selected_entry + 1) % count;
             }
@@ -816,6 +835,13 @@ void process_pending_hotkeys(PluginState& st) {
                 ctrl_dirty = true;
                 set_banner(st, st.live_setup.use_mph ? "Speed Units: MPH" : "Speed Units: KM/H");
                 break;
+            case 8:
+                st.live_setup.auto_car_fpv = !st.live_setup.auto_car_fpv;
+                st.adapter.set_auto_car_fpv(st.live_setup.auto_car_fpv);
+                set_banner(st,
+                           st.live_setup.auto_car_fpv ? "Auto Cockpit FPV (Cars): ON"
+                                                      : "Auto Cockpit FPV (Cars): OFF");
+                break;
             default:
                 break;
             }
@@ -868,8 +894,8 @@ void process_pending_hotkeys(PluginState& st) {
     }
     if ((keys & kKeySpawnConfirm) != 0U && spawn_open_now) {
         const auto cat = static_cast<gta6sim::config::SpawnCategory>(st.spawner_category);
-        const std::int32_t cat_count =
-            static_cast<std::int32_t>(gta6sim::config::count_cars_in_category(cat));
+        const std::int32_t cat_count = static_cast<std::int32_t>(
+            gta6sim::config::count_cars_in_category(cat, st.installed_addon_mask));
         const std::int32_t quick_idx =
             st.pending_quick_spawn_idx.exchange(-1, std::memory_order_acq_rel);
         std::int32_t target_idx = st.spawner_selected_entry;
@@ -882,8 +908,8 @@ void process_pending_hotkeys(PluginState& st) {
             }
         }
         if (target_idx >= 0 && target_idx < cat_count) {
-            const auto* car =
-                gta6sim::config::get_car_in_category(cat, static_cast<std::size_t>(target_idx));
+            const auto* car = gta6sim::config::get_car_in_category(
+                cat, static_cast<std::size_t>(target_idx), st.installed_addon_mask);
             if (car != nullptr) {
                 st.spawn_menu_open.store(false, std::memory_order_release);
                 if (st.adapter.request_spawn_vehicle(car->model_hash64, car->display_name)) {
@@ -941,6 +967,36 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
     }
 
     process_pending_hotkeys(*st);
+
+    // Sync detected racing wheel profile (Logitech, Thrustmaster, Fanatec, MOZA, Simagic, Generic)
+    // so paddle/handbrake masks and FFB defaults adapt automatically on connect/hot-swap.
+    {
+        gta6sim::input::WheelDeviceProfile prof{};
+        if (st->wheel.is_connected() && st->wheel.poll_device_profile(prof)) {
+            const std::uint32_t vp =
+                (static_cast<std::uint32_t>(prof.vid) << 16U) | static_cast<std::uint32_t>(prof.pid);
+            if (vp != st->active_wheel_vid_pid && vp != 0U) {
+                st->active_wheel_vid_pid = vp;
+                st->active_wheel_profile = prof;
+                st->ctrl_cfg.shift_up_button_mask = prof.shift_up_mask;
+                st->ctrl_cfg.shift_down_button_mask = prof.shift_down_mask;
+                st->ctrl_cfg.handbrake_button_mask = prof.handbrake_mask;
+                st->controller->set_config(st->ctrl_cfg);
+                if (prof.vid != gta6sim::input::kVidLogitech) {
+                    st->wheel.set_invert_ffb(prof.default_invert_ffb);
+                }
+                char wbuf[160]{};
+                std::snprintf(wbuf,
+                              sizeof(wbuf),
+                              "Detected wheel: %s (VID=0x%04X PID=0x%04X, esc_leds=%d).",
+                              prof.display_name,
+                              static_cast<unsigned int>(prof.vid),
+                              static_cast<unsigned int>(prof.pid),
+                              prof.supports_logitech_escape_leds ? 1 : 0);
+                st->adapter.log(gta6sim::adapter::LogLevel::Info, wbuf);
+            }
+        }
+    }
 
     const auto& active_car = st->hot_reload.active();
     const float eff_half_lock =
@@ -1511,6 +1567,7 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
         mm.tire_audio_volume = st->hw_cfg.tire_audio_volume;
         mm.engine_audio_volume = st->hw_cfg.engine_audio_volume;
         mm.use_mph = st->live_setup.use_mph;
+        mm.auto_car_fpv = st->live_setup.auto_car_fpv;
 
         gta6sim::config::copy_fixed_str(mm.status_banner, st->status_banner.c_str());
     }
@@ -1530,7 +1587,8 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
                 sm.category_names[c], gta6sim::config::kSpawnCategoryNames[c]);
         }
         const auto active_cat = static_cast<gta6sim::config::SpawnCategory>(st->spawner_category);
-        const std::size_t cat_total = gta6sim::config::count_cars_in_category(active_cat);
+        const std::size_t cat_total =
+            gta6sim::config::count_cars_in_category(active_cat, st->installed_addon_mask);
         sm.entry_count = static_cast<std::uint8_t>(
             std::min<std::size_t>(
                 cat_total, gta6sim::adapter::vise::CarSpawnerMenuState::kMaxVisibleEntries));
@@ -1541,7 +1599,8 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
                                       static_cast<std::int32_t>(sm.entry_count) - 1)
                                 : 0;
         for (std::uint8_t i = 0U; i < sm.entry_count; ++i) {
-            const auto* car = gta6sim::config::get_car_in_category(active_cat, i);
+            const auto* car =
+                gta6sim::config::get_car_in_category(active_cat, i, st->installed_addon_mask);
             if (car != nullptr) {
                 gta6sim::config::copy_fixed_str(sm.entries[i].name, car->display_name);
                 gta6sim::config::copy_fixed_str(sm.entries[i].spec, car->spec_tag);

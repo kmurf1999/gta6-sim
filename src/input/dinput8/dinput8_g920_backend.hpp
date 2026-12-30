@@ -9,6 +9,7 @@
 #include "ffb_core/ffb_processor.hpp"
 #include "input/g920_calibration.hpp"
 #include "input/input_backend.hpp"
+#include "input/wheel_profiles.hpp"
 #include "math/seqlock.hpp"
 
 namespace gta6sim::input::dinput8 {
@@ -89,6 +90,7 @@ public:
                             bool active) noexcept;
     [[nodiscard]] bool rpm_leds_supported() const noexcept;
     [[nodiscard]] std::int32_t last_led_escape_hr() const noexcept;
+    bool poll_device_profile(WheelDeviceProfile& out) const noexcept;
     bool poll_ffb_diagnostics(ffb::FfbDiagnostics& out) const noexcept;
     void set_target_hwnd(void* hwnd) noexcept;
     void set_background_coop(bool background) noexcept;
@@ -118,6 +120,7 @@ private:
     math::Seqlock<config::G920HardwareConfig> hw_seqlock_{};
     math::Seqlock<G920RawDiagnostics> diag_seqlock_{};
     math::Seqlock<RpmLedTarget> rpm_led_seqlock_{};
+    math::Seqlock<WheelDeviceProfile> profile_seqlock_{};
 
     std::atomic<bool> running_{false};
     std::atomic<bool> connected_{false};

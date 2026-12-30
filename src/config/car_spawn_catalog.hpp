@@ -21,6 +21,7 @@ struct SpawnCarDef {
     const char* display_name;
     const char* spec_tag;
     SpawnCategory category;
+    bool is_addon = false; // Shown in F5 only when STREAMING::IS_MODEL_IN_CDIMAGE is true
 };
 
 inline constexpr const char* kSpawnCategoryNames[5] = {
@@ -45,13 +46,14 @@ inline constexpr SpawnCarDef kSpawnCarCatalog[] = {
     {0xC5DFEB180225A12AULL, "tempesta", "Pegassi Tempesta", "MR NA V10 AWD", SpawnCategory::Super},
     {0x98616824B640027AULL, "thrax", "Truffade Thrax", "MR W16 AWD", SpawnCategory::Super},
 
-    // Category 1 — SPORTS (6 cars, inheriting sports_modern)
+    // Category 1 — SPORTS (6 stock cars + conditional add-ons, inheriting sports_modern)
     {0xEAAF21F38026627DULL, "coquette", "Invetero Coquette", "FE 6.2L V8 RWD", SpawnCategory::Sports},
     {0x321B763D05866BADULL, "cypher", "Ubermacht Cypher", "FE TT-I6 RWD", SpawnCategory::Sports},
     {0x4892BE1F9E76DE37ULL, "banshee", "Bravado Banshee", "8.4L V10 RWD", SpawnCategory::Sports},
     {0x96F79E5E3405B7E9ULL, "coquette4", "Invetero Coquette D10", "MR V8 RWD", SpawnCategory::Sports},
     {0x45F41128D3E3CCE2ULL, "growler", "Pfister Growler", "MR Flat-6 RWD", SpawnCategory::Sports},
     {0xAB50F48174204E80ULL, "carbonizzare", "Grotti Carbonizzare", "FE NA V8 RWD", SpawnCategory::Sports},
+    {0x58F3F714FC10A770ULL, "gt63", "Mercedes-AMG GT 63", "FE TT-V8 4MATIC+ [Add-On]", SpawnCategory::Sports, true},
 
     // Category 2 — MUSCLE (5 cars, inheriting muscle_classic)
     {0x72D7BF7ED381CA0CULL, "dominator9", "Vapid Dominator GT", "FE 5.0L V8 RWD", SpawnCategory::Muscle},
@@ -76,24 +78,35 @@ inline constexpr SpawnCarDef kSpawnCarCatalog[] = {
 };
 
 inline constexpr std::size_t kSpawnCarCount = std::size(kSpawnCarCatalog);
+static_assert(kSpawnCarCount <= 64U, "installed_addon_mask supports up to 64 catalog cars");
 
-[[nodiscard]] constexpr std::size_t count_cars_in_category(SpawnCategory cat) noexcept {
+[[nodiscard]] constexpr bool is_spawn_car_visible(std::size_t catalog_idx,
+                                                  std::uint64_t installed_addon_mask) noexcept {
+    if (catalog_idx >= kSpawnCarCount) {
+        return false;
+    }
+    const auto& car = kSpawnCarCatalog[catalog_idx];
+    return !car.is_addon || ((installed_addon_mask & (1ULL << catalog_idx)) != 0ULL);
+}
+
+[[nodiscard]] constexpr std::size_t count_cars_in_category(
+    SpawnCategory cat, std::uint64_t installed_addon_mask = ~0ULL) noexcept {
     std::size_t count = 0;
-    for (const auto& car : kSpawnCarCatalog) {
-        if (car.category == cat) {
+    for (std::size_t i = 0; i < kSpawnCarCount; ++i) {
+        if (kSpawnCarCatalog[i].category == cat && is_spawn_car_visible(i, installed_addon_mask)) {
             ++count;
         }
     }
     return count;
 }
 
-[[nodiscard]] constexpr const SpawnCarDef* get_car_in_category(SpawnCategory cat,
-                                                               std::size_t idx) noexcept {
+[[nodiscard]] constexpr const SpawnCarDef* get_car_in_category(
+    SpawnCategory cat, std::size_t idx, std::uint64_t installed_addon_mask = ~0ULL) noexcept {
     std::size_t seen = 0;
-    for (const auto& car : kSpawnCarCatalog) {
-        if (car.category == cat) {
+    for (std::size_t i = 0; i < kSpawnCarCount; ++i) {
+        if (kSpawnCarCatalog[i].category == cat && is_spawn_car_visible(i, installed_addon_mask)) {
             if (seen == idx) {
-                return &car;
+                return &kSpawnCarCatalog[i];
             }
             ++seen;
         }
@@ -113,11 +126,12 @@ inline constexpr std::size_t kSpawnCarCount = std::size(kSpawnCarCatalog);
     return nullptr;
 }
 
-static_assert(kSpawnCarCount == 26U, "Expected 26 curated spawn cars");
-static_assert(count_cars_in_category(SpawnCategory::Super) == 5U, "Super count mismatch");
-static_assert(count_cars_in_category(SpawnCategory::Sports) == 6U, "Sports count mismatch");
-static_assert(count_cars_in_category(SpawnCategory::Muscle) == 5U, "Muscle count mismatch");
-static_assert(count_cars_in_category(SpawnCategory::Classics) == 5U, "Classics count mismatch");
-static_assert(count_cars_in_category(SpawnCategory::RallySuv) == 5U, "RallySuv count mismatch");
+static_assert(kSpawnCarCount == 27U, "Expected 26 stock + 1 conditional add-on spawn cars");
+static_assert(count_cars_in_category(SpawnCategory::Super, 0ULL) == 5U, "Super count mismatch");
+static_assert(count_cars_in_category(SpawnCategory::Sports, 0ULL) == 6U, "Sports stock count mismatch");
+static_assert(count_cars_in_category(SpawnCategory::Sports, ~0ULL) == 7U, "Sports + add-on count mismatch");
+static_assert(count_cars_in_category(SpawnCategory::Muscle, 0ULL) == 5U, "Muscle count mismatch");
+static_assert(count_cars_in_category(SpawnCategory::Classics, 0ULL) == 5U, "Classics count mismatch");
+static_assert(count_cars_in_category(SpawnCategory::RallySuv, 0ULL) == 5U, "RallySuv count mismatch");
 
 } // namespace gta6sim::config

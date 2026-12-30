@@ -18,7 +18,7 @@ struct ModMenuState {
 
     static constexpr std::int32_t kCarSetupRowCount = 7;
     static constexpr std::int32_t kWheelFfbRowCount = 9;
-    static constexpr std::int32_t kPedalsAudioRowCount = 8;
+    static constexpr std::int32_t kPedalsAudioRowCount = 9;
 
     [[nodiscard]] static constexpr std::int32_t row_count_for_tab(std::uint8_t tab) noexcept {
         switch (tab) {
@@ -75,7 +75,7 @@ struct ModMenuState {
     bool rpm_leds_enabled = true;          // Row 7: Wheel RPM Shift LEDs (ON/OFF)
     bool invert_ffb = false;               // Row 8: FFB Polarity (NORMAL/INVERTED)
 
-    // Tab 2 — Pedals & Audio (8 rows)
+    // Tab 2 — Pedals & Audio (9 rows)
     float brake_max_cutoff = 0.72f;        // Row 0: Brake Max Cutoff (%)
     float brake_force_factor = 1.80f;      // Row 1: Brake Force Curve (gamma)
     float brake_deadzone = 0.012f;         // Row 2: Brake Deadzone (%)
@@ -84,6 +84,7 @@ struct ModMenuState {
     float tire_audio_volume = 0.55f;       // Row 5: Tire Scrub Audio (%)
     float engine_audio_volume = 0.45f;     // Row 6: Engine Audio Layer (%)
     bool use_mph = true;                   // Row 7: Speed Units (MPH / KM/H)
+    bool auto_car_fpv = true;              // Row 8: Auto Cockpit FPV (Cars Only)
 
     char status_banner[80]{};
 };

@@ -533,6 +533,10 @@ void build_mod_menu_rows(const ModMenuState& st,
     // 7: Speed Units
     rows[7].label = "Speed Units";
     std::snprintf(rows[7].value, sizeof(rows[7].value), "%s", st.use_mph ? "MPH" : "KM/H");
+
+    // 8: Auto Cockpit FPV (Cars Only)
+    rows[8].label = "Auto Cockpit FPV (Cars)";
+    std::snprintf(rows[8].value, sizeof(rows[8].value), "%s", st.auto_car_fpv ? "ON" : "OFF");
 }
 
 } // namespace
