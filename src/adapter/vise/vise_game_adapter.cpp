@@ -2154,9 +2154,17 @@ void ViseGameAdapter::begin_tick(double dt_s,
         disarmed_veh_lo_ = 0ULL;
         left_blinker_on_ = false;
         right_blinker_on_ = false;
+        if (natives_supported_ && !cached_vehicle_excluded_ && last_veh_handle_lo_ != 0ULL) {
+            const ::vise::game::NativeInvoker inv_exit(host);
+            if (inv_exit.ready()) {
+                (void)inv_exit.invoke_void(
+                    ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
+            }
+        }
         last_model_hash64_ = 0ULL;
         last_vehicle_class_ = 0U;
         cached_vehicle_excluded_ = false;
+        excluded_cam_guard_ticks_ = 0U;
         last_m3_substep_count_ = 0ULL;
         last_m3_substep_hz_ = 0.0f;
         last_m3_front_fz_n_ = 0.0f;
@@ -2221,9 +2229,24 @@ void ViseGameAdapter::begin_tick(double dt_s,
     }
 
     // Non-car vehicle (plane, helicopter, boat, jetski, bike, bicycle, train):
-    // 0-native sleep so our wheel/physics/FFB/audio/HUD hooks never interfere with flying or boating!
+    // Keep camera in third person during seat-entry transition, then 0-native sleep so our
+    // wheel/physics/FFB/audio/HUD hooks never interfere with flying or boating!
     if (ecs_probe_ok && probed_veh_ptr != 0U && probed_veh_ptr == linked_veh_ptr_ &&
         cached_vehicle_excluded_) {
+        if (excluded_cam_guard_ticks_ > 0U && natives_supported_) {
+            --excluded_cam_guard_ticks_;
+            if ((excluded_cam_guard_ticks_ % 10U) == 0U) {
+                const ::vise::game::NativeInvoker inv_cam(host);
+                if (inv_cam.ready() &&
+                    inv_cam.call<bool>(::vise::natives::CAMERA::IS_FIRST_PERSON_CAMERA_ACTIVE,
+                                       false,
+                                       false,
+                                       false)) {
+                    (void)inv_cam.invoke_void(
+                        ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
+                }
+            }
+        }
         cached_snap_.tick_id = tick_counter_;
         cached_snap_.sim_time_s = sim_time_accum_s_;
         cached_snap_.in_vehicle = false;
@@ -2387,6 +2410,8 @@ void ViseGameAdapter::begin_tick(double dt_s,
             if (ecs_probe_ok && probed_veh_ptr != 0U) {
                 linked_veh_ptr_ = probed_veh_ptr;
             }
+            (void)inv.invoke_void(::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
+            excluded_cam_guard_ticks_ = 90U;
             cached_is_driver_ = false;
             cached_snap_.tick_id = tick_counter_;
             cached_snap_.sim_time_s = sim_time_accum_s_;
@@ -2405,7 +2430,8 @@ void ViseGameAdapter::begin_tick(double dt_s,
             passenger_seat_countdown_ = 30U;
         } else {
             passenger_seat_countdown_ = 0U;
-            // Disarm Jason once on driver entry so binoculars/drive-by weapons never pop up on brake.
+            // Disarm Jason once on driver entry so binoculars/drive-by weapons never pop up on
+            // brake, and switch into first-person cockpit view automatically for cars only.
             if (disarmed_veh_lo_ != vh.lo) {
                 std::uint32_t unarmed = inv.call<std::uint32_t>(
                     ::vise::natives::WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH, ped.handle());
@@ -2420,6 +2446,7 @@ void ViseGameAdapter::begin_tick(double dt_s,
                                       false,
                                       false,
                                       static_cast<std::int32_t>(4));
+                (void)inv.invoke_void(::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, true);
                 disarmed_veh_lo_ = vh.lo;
             }
         }

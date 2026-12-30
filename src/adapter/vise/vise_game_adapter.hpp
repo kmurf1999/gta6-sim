@@ -266,6 +266,7 @@ private:
     std::uint64_t last_model_hash64_ = 0;
     std::uint32_t last_vehicle_class_ = 0;
     bool cached_vehicle_excluded_ = false;
+    std::uint32_t excluded_cam_guard_ticks_ = 0U;
     bool has_prev_kinematics_ = false;
     math::Vec3 prev_vel_world_{};
     math::Vec3 prev_v_local_{};
