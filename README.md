@@ -1,6 +1,10 @@
-# gta6-sim — Sim-Racing Physics & Force Feedback Mod for GTA VI (`1.0.2.1`)
+# APEX VI (`gta6-sim`) — Sim-Racing Physics & 250 Hz FFB Mod for GTA VI (`1.0.2.1`)
+
+![APEX VI Hero Banner](docs/marketing/hero_banner.jpg)
 
 An iRacing-inspired closed-loop driving simulation, 250 Hz DirectInput8 Force Feedback, and cockpit immersion mod for **GTA VI `1.0.2.1`** (Story Mode only) built for **VISE** / **Vodka Continued**.
+
+![APEX VI Feature Showcase](docs/marketing/feature_showcase.jpg)
 
 > **Story Mode / Offline Only.** Contains zero Rockstar Games assets or game binaries. Requires your own copy of GTA VI `1.0.2.1` + VISE (`v1.2+`).
 
@@ -21,7 +25,7 @@ An iRacing-inspired closed-loop driving simulation, 250 Hz DirectInput8 Force Fe
 - **Clean HUD, 3-Tab Mod Menu & Car Spawner:**
   - Compact bottom-right gear/RPM/speed/bias/TC/surface cluster + live iRacing-style scrolling pedal/steering trace chart.
   - **`F11` 3-Tab Mod Menu:** Live in-car Black Box (`Car Setup`), `Wheel & FFB` tuning, and `Pedals & Audio` calibration (saves to `configs/hardware/g920_default.toml`).
-  - **`F5` Categorized Car Spawner:** 26 tuned stock GTA VI cars across 5 categories (`Super`, `Sports`, `Muscle`, `Classics`, `Rally & SUV`) + automatic conditional detection for supported add-on cars (including **2024 Mercedes-AMG GT 63 `gt63`** when installed via Valet).
+  - **`F5` Categorized Car Spawner:** 26 tuned stock GTA VI cars across 5 categories (`Super`, `Sports`, `Muscle`, `Classics`, `Rally & SUV`) + automatic conditional detection for supported add-on cars (including **2024 Mercedes-AMG GT 63 `gt63`** and **2023 Audi R8 V10 Performance `r8`** when installed via Valet).
 - **Car-Only Smart Bypass:**
   - Automatically sleeps (0-native bypass, third-person camera, zero FFB/HUD/audio interference) when entering planes, helicopters, boats, jetskis, motorcycles, bicycles, or trains.
 
@@ -61,6 +65,7 @@ An iRacing-inspired closed-loop driving simulation, 250 Hz DirectInput8 Force Fe
 | Key | Action |
 |---|---|
 | **`F5`** | Categorized Car Spawner (`←/→` category, `↑/↓` car, `Enter` or `1–9` spawn) |
+| **`F9`** | Instant **First-Person ↔ Third-Person** camera toggle (cars, bikes, aircraft, boats, or on foot) |
 | **`F11`** | 3-Tab Mod Menu (`←/→` adjust, `↑/↓` row, `Q/E` or `Tab` switch tab, `S` save, `A` Auto-FFB) |
 | **`F12`** | Toggle **Sequential (`SEQ`)** / **Automatic (`AUTO`)** transmission |
 | **`Home`** | Toggle compact dev telemetry strip |
