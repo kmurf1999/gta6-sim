@@ -2077,6 +2077,10 @@ void ViseGameAdapter::shutdown() noexcept {
     disarmed_veh_lo_ = 0ULL;
     cached_snap_ = VehicleSnapshot{};
     cached_snap_valid_ = false;
+    loadout_active_ = false;
+    loadout_idx_ = 0U;
+    loadout_phase_ = 0U;
+    loadout_phase_ticks_ = 0U;
     caps_ = AdapterCaps::None;
     max_mode_ = PhysicsMode::ShadowTelemetry;
     pe_verified_ = false;
@@ -2128,6 +2132,9 @@ void ViseGameAdapter::begin_tick(double dt_s,
     if (pending_spawn_req_id_ != 0U) {
         poll_pending_spawn();
     }
+    if (loadout_active_) {
+        poll_pending_loadout();
+    }
 
     auto teardown_on_exit = [&]() noexcept {
         if (handling_override_active_) {
@@ -2161,7 +2168,7 @@ void ViseGameAdapter::begin_tick(double dt_s,
                 (void)inv_exit.invoke_void(
                     ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
             }
-            on_foot_cam_guard_ticks_ = 90U;
+            on_foot_cam_guard_ticks_ = 150U;
         }
         last_model_hash64_ = 0ULL;
         last_vehicle_class_ = 0U;
@@ -2224,13 +2231,9 @@ void ViseGameAdapter::begin_tick(double dt_s,
         }
         if (on_foot_cam_guard_ticks_ > 0U && auto_car_fpv_ && natives_supported_) {
             --on_foot_cam_guard_ticks_;
-            if ((on_foot_cam_guard_ticks_ % 10U) == 0U) {
+            if ((on_foot_cam_guard_ticks_ % 15U) == 0U) {
                 const ::vise::game::NativeInvoker inv_cam(host);
-                if (inv_cam.ready() &&
-                    inv_cam.call<bool>(::vise::natives::CAMERA::IS_FIRST_PERSON_CAMERA_ACTIVE,
-                                       false,
-                                       false,
-                                       false)) {
+                if (inv_cam.ready()) {
                     (void)inv_cam.invoke_void(
                         ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
                 }
@@ -2246,13 +2249,21 @@ void ViseGameAdapter::begin_tick(double dt_s,
     }
 
     // Non-car vehicle (plane, helicopter, boat, jetski, bike, bicycle, train):
-    // Keep camera in third person during seat-entry transition, then 0-native sleep so our
-    // wheel/physics/FFB/audio/HUD hooks never interfere with flying or boating!
+    // Keep camera in third person (also overrides Vodka's in-memory first_person=vehicles
+    // until next game restart) while keeping all wheel/physics/FFB/audio/HUD hooks sleeping!
     if (ecs_probe_ok && probed_veh_ptr != 0U && probed_veh_ptr == linked_veh_ptr_ &&
         cached_vehicle_excluded_) {
-        if (excluded_cam_guard_ticks_ > 0U && natives_supported_) {
-            --excluded_cam_guard_ticks_;
-            if ((excluded_cam_guard_ticks_ % 10U) == 0U) {
+        if (natives_supported_) {
+            if (excluded_cam_guard_ticks_ > 0U) {
+                --excluded_cam_guard_ticks_;
+                if ((excluded_cam_guard_ticks_ % 5U) == 0U) {
+                    const ::vise::game::NativeInvoker inv_cam(host);
+                    if (inv_cam.ready()) {
+                        (void)inv_cam.invoke_void(
+                            ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
+                    }
+                }
+            } else if ((tick_counter_ % 15U) == 0U) {
                 const ::vise::game::NativeInvoker inv_cam(host);
                 if (inv_cam.ready() &&
                     inv_cam.call<bool>(::vise::natives::CAMERA::IS_FIRST_PERSON_CAMERA_ACTIVE,
@@ -2428,7 +2439,7 @@ void ViseGameAdapter::begin_tick(double dt_s,
                 linked_veh_ptr_ = probed_veh_ptr;
             }
             (void)inv.invoke_void(::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
-            excluded_cam_guard_ticks_ = 90U;
+            excluded_cam_guard_ticks_ = 180U;
             cached_is_driver_ = false;
             cached_snap_.tick_id = tick_counter_;
             cached_snap_.sim_time_s = sim_time_accum_s_;
@@ -3286,6 +3297,334 @@ bool ViseGameAdapter::give_max_wallet_cash(std::int64_t& out_new_balance) noexce
                   static_cast<long long>(*res));
     log(LogLevel::Info, buf);
     return true;
+}
+
+namespace {
+
+struct alignas(16) ScrComponentHashArray {
+    std::uint64_t reserved0 = 0ULL; // +0x00
+    std::uint32_t count = 1U;       // +0x08 (read at 0x04ABDAB0 +0x08)
+    std::uint32_t pad0 = 0U;        // +0x0C
+    std::uint32_t stride = 8U;      // +0x10 (read at 0x04ABDAB0 +0x10)
+    std::uint32_t pad1 = 0U;        // +0x14
+    std::uint64_t reserved1[2]{};   // +0x18..+0x27
+    std::uint64_t items[4]{};       // +0x28: [ptr + i*stride + 0x28] = u32 componentHash
+};
+
+static_assert(offsetof(ScrComponentHashArray, count) == 0x08U,
+              "ScrComponentHashArray::count must sit at +0x08");
+static_assert(offsetof(ScrComponentHashArray, stride) == 0x10U,
+              "ScrComponentHashArray::stride must sit at +0x10");
+static_assert(offsetof(ScrComponentHashArray, items) == 0x28U,
+              "ScrComponentHashArray::items must sit at +0x28");
+
+struct StealthLoadoutItem {
+    const char* name;
+    std::uint32_t item_hash;
+    std::int32_t count;
+    std::int32_t fit;
+    std::uint32_t suppressor_hash;
+    std::uint32_t ammo_hash;
+    std::int32_t ammo_amount;
+    bool is_weapon;
+};
+
+constexpr StealthLoadoutItem kStealthLoadout[] = {
+    // 2 Silenced Pistols (native shortarm cap = 2)
+    {"Klose K17 (Silenced)",
+     0x5875B5DCU,
+     1,
+     2,
+     0xA789560FU, // weaponmod_pistol_polymer_muzzle_suppressor_01
+     0x743D4F54U, // ammo_pistol
+     300,
+     true},
+    {"Duke 1922 (Silenced)",
+     0x63701876U,
+     1,
+     2,
+     0x68553697U, // weaponmod_pistol_service_muzzle_suppressor_02
+     0x743D4F54U, // ammo_pistol
+     300,
+     true},
+    // 2 Silenced Longarms (native longarm cap = 2)
+    {"Vom Feuer VF5 SMG (Silenced)",
+     0x9B877501U,
+     1,
+     2,
+     0x935A2D71U, // weaponmod_smg_compact_muzzle_suppressor_03
+     0x6C7D23B8U, // ammo_smg
+     600,
+     true},
+    {"Vom Feuer VF-G1 Rifle (Silenced)",
+     0xB371B958U,
+     1,
+     2,
+     0xD1B184C9U, // weaponmod_autorifle_special_muzzle_suppressor_02
+     0x0D05319FU, // ammo_rifle
+     600,
+     true},
+    // Bombs & Throwables
+    {"Sticky Bomb",
+     0x25EAE03CU,
+     10,
+     3,
+     0U,
+     0xF84B15C2U, // ammo_thrown_bomb
+     25,
+     true},
+    {"Frag Grenade",
+     0xC24E18BFU,
+     10,
+     3,
+     0U,
+     0x2144350EU, // ammo_thrown_grenade
+     25,
+     true},
+    {"Flash Grenade",
+     0x82ACE2D4U,
+     10,
+     3,
+     0U,
+     0x9AAA64ACU, // ammo_thrown_flashbang
+     10,
+     true},
+    {"Molotov",
+     0x517AB3F0U,
+     10,
+     3,
+     0U,
+     0x5633F9D5U, // ammo_molotov
+     10,
+     true},
+    // Zombix (healing pills, max stack 5)
+    {"Zombix",
+     0x2D06662EU, // consumable_pocket_pills_001
+     5,
+     3,
+     0U,
+     0U,
+     0,
+     false},
+};
+
+constexpr std::uint32_t kStealthLoadoutCount =
+    static_cast<std::uint32_t>(sizeof(kStealthLoadout) / sizeof(kStealthLoadout[0]));
+
+} // namespace
+
+bool ViseGameAdapter::request_stealth_loadout() noexcept {
+    if (!initialized_.load(std::memory_order_acquire) || !natives_supported_) {
+        return false;
+    }
+    loadout_active_ = true;
+    loadout_idx_ = 0U;
+    loadout_phase_ = 0U;
+    loadout_phase_ticks_ = 0U;
+    loadout_granted_count_ = 0U;
+    loadout_suppressed_count_ = 0U;
+    log(LogLevel::Info, "Queued one-time stealth loadout (silenced guns, bombs, Zombix).");
+    return true;
+}
+
+void ViseGameAdapter::poll_pending_loadout() noexcept {
+    if (!loadout_active_) {
+        return;
+    }
+    const vise_host_api_v1* host_raw = as_host_api(api_);
+    if (host_raw == nullptr) {
+        loadout_active_ = false;
+        return;
+    }
+    const ::vise::Host host(host_raw);
+    const ::vise::game::NativeInvoker inv(host);
+    if (!inv.ready()) {
+        return;
+    }
+    const auto ped = ::vise::game::Player::local(inv).ped();
+    if (!ped.valid() || !ped.exists()) {
+        return;
+    }
+    const ::vise::NativeHandle ped_h = ped.handle();
+    const ::vise::game::Weapon weap(inv);
+    const ::vise::game::Inventory inv_api(inv);
+
+    if (loadout_idx_ >= kStealthLoadoutCount) {
+        const std::int32_t inv_id = inv_api.get_inventory_id_from_ped(ped_h);
+        const std::int32_t zombix_qty =
+            (inv_id != 0 && inv_id != -1)
+                ? inv.call<std::int32_t>(
+                      ::vise::natives::INVENTORY::_INVENTORY_GET_ITEM_QUANTITY_WITH_ITEMID,
+                      inv_id,
+                      static_cast<std::uint32_t>(0x2D06662EU),
+                      false)
+                : -1;
+        char summary[192]{};
+        std::snprintf(summary,
+                      sizeof(summary),
+                      "One-time stealth loadout complete: items=%u/%u suppressed=%u zombix_qty=%d",
+                      static_cast<unsigned>(loadout_granted_count_),
+                      static_cast<unsigned>(kStealthLoadoutCount),
+                      static_cast<unsigned>(loadout_suppressed_count_),
+                      static_cast<int>(zombix_qty));
+        log(LogLevel::Info, summary);
+        update_toast_banner("Loadout Granted: Silenced Guns, Bombs & Zombix");
+        loadout_active_ = false;
+        return;
+    }
+
+    const StealthLoadoutItem& item = kStealthLoadout[loadout_idx_];
+    ++loadout_phase_ticks_;
+
+    // Phase 0: Submit VISE::_GIVE_ITEM_TO_PED (or skip if weapon is already carried).
+    if (loadout_phase_ == 0U) {
+        const bool already_has = item.is_weapon && weap.ped_has(ped_h, item.item_hash);
+        if (already_has) {
+            ++loadout_granted_count_;
+            char msg[160]{};
+            std::snprintf(msg,
+                          sizeof(msg),
+                          "Loadout [%u/%u] %s already owned (0x%08X).",
+                          static_cast<unsigned>(loadout_idx_ + 1U),
+                          static_cast<unsigned>(kStealthLoadoutCount),
+                          item.name,
+                          static_cast<unsigned>(item.item_hash));
+            log(LogLevel::Info, msg);
+            loadout_phase_ = 2U;
+            loadout_phase_ticks_ = 0U;
+            return;
+        }
+        auto res =
+            ::vise::spawn::give_item_to_ped(host, ped_h, item.item_hash, item.count, item.fit);
+        if ((!res.has_value() || !*res) && item.fit != 2) {
+            res = ::vise::spawn::give_item_to_ped(host, ped_h, item.item_hash, item.count, 2);
+        }
+        const bool accepted = res.has_value() && *res;
+        if (accepted) {
+            ++loadout_granted_count_;
+        }
+        char msg[160]{};
+        std::snprintf(msg,
+                      sizeof(msg),
+                      "Loadout [%u/%u] give %s (0x%08X x%d) -> accepted=%d",
+                      static_cast<unsigned>(loadout_idx_ + 1U),
+                      static_cast<unsigned>(kStealthLoadoutCount),
+                      item.name,
+                      static_cast<unsigned>(item.item_hash),
+                      static_cast<int>(item.count),
+                      accepted ? 1 : 0);
+        log(accepted ? LogLevel::Info : LogLevel::Warn, msg);
+        loadout_phase_ = 1U;
+        loadout_phase_ticks_ = 0U;
+        return;
+    }
+
+    // Phase 1: Wait for async give task to land in inventory.
+    if (loadout_phase_ == 1U) {
+        const bool landed = item.is_weapon ? weap.ped_has(ped_h, item.item_hash) : false;
+        if ((landed && loadout_phase_ticks_ >= 6U) || loadout_phase_ticks_ >= 24U) {
+            loadout_phase_ = 2U;
+            loadout_phase_ticks_ = 0U;
+        }
+        return;
+    }
+
+    // Phase 2: Top off ammo + equip gun so CWeaponObject exists for suppressor attachment.
+    if (loadout_phase_ == 2U) {
+        if (item.ammo_hash != 0U && item.ammo_amount > 0) {
+            const std::uint32_t resolved_ammo =
+                item.is_weapon
+                    ? inv.call<std::uint32_t>(
+                          ::vise::natives::WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON,
+                          ped_h,
+                          item.item_hash)
+                    : 0U;
+            const std::uint32_t ammo_type = (resolved_ammo != 0U) ? resolved_ammo : item.ammo_hash;
+            (void)inv.invoke_void(::vise::natives::WEAPON::SET_PED_AMMO_BY_TYPE,
+                                  ped_h,
+                                  ammo_type,
+                                  item.ammo_amount,
+                                  static_cast<std::uint32_t>(0U));
+        }
+
+        if (item.suppressor_hash != 0U) {
+            // Also try giving the suppressor mod item through VISE's inventory give task.
+            const auto mod_give =
+                ::vise::spawn::give_item_to_ped(host, ped_h, item.suppressor_hash, 1, 2);
+            (void)weap.equip(ped_h, item.item_hash, true, 0, false, false, 4);
+            char msg[160]{};
+            std::snprintf(msg,
+                          sizeof(msg),
+                          "Loadout [%u/%u] equipping %s for suppressor 0x%08X (mod_give=%d)",
+                          static_cast<unsigned>(loadout_idx_ + 1U),
+                          static_cast<unsigned>(kStealthLoadoutCount),
+                          item.name,
+                          static_cast<unsigned>(item.suppressor_hash),
+                          (mod_give.has_value() && *mod_give) ? 1 : 0);
+            log(LogLevel::Info, msg);
+            loadout_phase_ = 3U;
+            loadout_phase_ticks_ = 0U;
+            return;
+        }
+
+        ++loadout_idx_;
+        loadout_phase_ = 0U;
+        loadout_phase_ticks_ = 0U;
+        return;
+    }
+
+    // Phase 3: Wait for weapon object to materialize, then mount suppressor via _ADD_WEAPON_OBJECT_COMPONENTS.
+    if (loadout_phase_ == 3U) {
+        if (loadout_phase_ticks_ < 10U) {
+            return;
+        }
+        auto wobj = inv.call<::vise::NativeHandle>(
+            ::vise::natives::WEAPON::GET_WEAPON_OBJECT_FROM_PED, ped_h);
+        if (!wobj.valid()) {
+            wobj = inv.call<::vise::NativeHandle>(
+                ::vise::natives::WEAPON::GET_CURRENT_PED_WEAPON_ENTITY_INDEX,
+                ped_h,
+                static_cast<std::int32_t>(0));
+        }
+        if (!wobj.valid() && loadout_phase_ticks_ < 36U) {
+            return;
+        }
+        bool added = false;
+        bool verified = false;
+        if (wobj.valid()) {
+            ScrComponentHashArray arr{};
+            arr.count = 1U;
+            arr.stride = 8U;
+            arr.items[0] = static_cast<std::uint64_t>(item.suppressor_hash);
+            added = inv.call<bool>(
+                ::vise::natives::WEAPON::_ADD_WEAPON_OBJECT_COMPONENTS,
+                wobj,
+                &arr);
+            verified = inv.call<bool>(
+                ::vise::natives::WEAPON::_IS_WEAPON_MOD_ON_WEAPON_OBJECT,
+                wobj,
+                item.suppressor_hash);
+            if (added || verified) {
+                ++loadout_suppressed_count_;
+            }
+            (void)weap.refill_current_ammo(ped_h);
+        }
+        char msg[192]{};
+        std::snprintf(msg,
+                      sizeof(msg),
+                      "Loadout [%u/%u] %s suppressor 0x%08X -> wobj=%d added=%d mounted=%d",
+                      static_cast<unsigned>(loadout_idx_ + 1U),
+                      static_cast<unsigned>(kStealthLoadoutCount),
+                      item.name,
+                      static_cast<unsigned>(item.suppressor_hash),
+                      wobj.valid() ? 1 : 0,
+                      added ? 1 : 0,
+                      verified ? 1 : 0);
+        log((added || verified) ? LogLevel::Info : LogLevel::Warn, msg);
+        ++loadout_idx_;
+        loadout_phase_ = 0U;
+        loadout_phase_ticks_ = 0U;
+    }
 }
 
 bool ViseGameAdapter::is_model_in_cdimage(std::uint64_t model_hash64) const noexcept {

@@ -1126,6 +1126,10 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
                                       static_cast<long long>(bal));
                         set_banner(*st, msg);
                     }
+                } else if (verb == "loadout") {
+                    if (st->adapter.request_stealth_loadout()) {
+                        set_banner(*st, "Granting Stealth Loadout...");
+                    }
                 }
             }
         }

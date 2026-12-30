@@ -147,6 +147,7 @@ public:
     [[nodiscard]] bool right_blinker_on() const noexcept { return right_blinker_on_; }
     bool set_clock_time(std::int32_t hour, std::int32_t minute) noexcept;
     bool give_max_wallet_cash(std::int64_t& out_new_balance) noexcept;
+    bool request_stealth_loadout() noexcept;
     [[nodiscard]] bool is_model_in_cdimage(std::uint64_t model_hash64) const noexcept;
     void set_auto_car_fpv(bool enabled) noexcept { auto_car_fpv_ = enabled; }
     void set_wheel_aux_controls(bool horn,
@@ -212,6 +213,7 @@ private:
     void clear_ecs_link(bool deactivate_hooks = false) noexcept;
     void refresh_ecs_vehicle_link() noexcept;
     void poll_pending_spawn() noexcept;
+    void poll_pending_loadout() noexcept;
 
     const void* api_ = nullptr;
     std::uintptr_t module_base_ = 0;
@@ -296,6 +298,14 @@ private:
     std::uint32_t pending_spawn_ticks_ = 0U;
     char pending_spawn_label_[64]{};
     bool was_glancing_ = false;
+
+    // One-shot async stealth loadout state machine (triggered only via gta6_sim_oneshot.txt).
+    bool loadout_active_ = false;
+    std::uint32_t loadout_idx_ = 0U;
+    std::uint8_t loadout_phase_ = 0U;
+    std::uint32_t loadout_phase_ticks_ = 0U;
+    std::uint32_t loadout_granted_count_ = 0U;
+    std::uint32_t loadout_suppressed_count_ = 0U;
 
     struct ToastBannerState {
         char text[96]{};
