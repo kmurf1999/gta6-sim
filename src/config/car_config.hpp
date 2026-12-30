@@ -183,10 +183,15 @@ static_assert(std::is_trivially_copyable_v<CarConfigPod>,
 
 struct G920HardwareConfig {
     float wheel_range_deg = 900.0f;
+    float wheel_lock_deg = 540.0f; // Lock-to-lock steering range (0 = use car profile, else 360..900)
     float steer_deadzone = 0.005f;
     float throttle_deadzone = 0.01f;
+    float throttle_max_cutoff = 0.98f;
     float brake_deadzone = 0.01f;
+    float brake_max_cutoff = 0.85f;   // Hits 100% brake before stiff G923 rubber block
+    float brake_force_factor = 1.80f; // iRacing gamma (1.0=linear, 1.8=progressive rubber pedal)
     float clutch_deadzone = 0.02f;
+    float clutch_max_cutoff = 0.95f;
     Curve2D<8> brake_rubber_curve{
         std::array<CurvePoint, 8>{{
             {0.00f, 0.00f},
@@ -195,10 +200,15 @@ struct G920HardwareConfig {
         }},
         3,
     };
-    float ffb_master_gain = 1.0f;
-    float ffb_lpf_cutoff_hz = 55.0f;
-    float ffb_slew_rate_per_s = 14.0f;
-    float ffb_soft_lock_stiffness = 0.85f;
+    float ffb_master_gain = 0.40f;
+    float ffb_damping = 0.25f;        // Active 160 Hz velocity damping + hardware damper
+    float ffb_min_force = 0.0f;       // iRacing Min Force boost (0.0 = calm center)
+    float ffb_lpf_cutoff_hz = 22.0f;
+    float ffb_slew_rate_per_s = 6.0f;
+    float ffb_soft_lock_stiffness = 0.60f;
+    float tire_audio_volume = 0.55f; // [0, 1] procedural understeer/oversteer tire-scrub audio
+    float engine_audio_volume = 0.45f; // [0, 1] procedural GT3 RS flat-6 engine audio layer
+    bool invert_ffb = true;
     bool enable_wheelcheck_lut = false;
     char wheelcheck_lut_path[128]{};
     Curve2D<32> wheelcheck_lut{};

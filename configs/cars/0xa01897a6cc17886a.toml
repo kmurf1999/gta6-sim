@@ -1,0 +1,69 @@
+# Pegassi Toros (toros) — Front-Engine 4.0L Twin-Turbo V8 Performance SUV AWD (Lamborghini Urus).
+# Inherits from configs/classes/suv.toml and auto-loads on model hash 0xA01897A6CC17886A.
+
+[meta]
+model_hash = 0xCC17886A
+name = "Pegassi Toros (TT-V8 SUV AWD)"
+class = "suv"
+
+[chassis]
+mass_kg = 2200.0
+wheelbase_m = 3.003
+track_front_m = 1.695
+track_rear_m = 1.710
+cg_height_m = 0.61
+front_weight_bias = 0.55
+aero_cd_a = 0.96
+aero_cl_a_front = 0.08
+aero_cl_a_rear = 0.16
+
+[tires]
+model = "pacejka"
+radius_front_m = 0.390
+radius_rear_m = 0.395
+mu_peak = 1.16
+mu_slide = 0.92
+cornering_stiffness_front_n_rad = 104000.0
+cornering_stiffness_rear_n_rad = 112000.0
+long_stiffness_n = 152000.0
+relaxation_length_m = 0.36
+load_sensitivity = 0.09
+pacejka_b = 8.6
+pacejka_c = 1.48
+pacejka_e = -0.22
+
+[drivetrain]
+layout = "awd"
+diff_type = "lsd"
+idle_rpm = 750.0
+redline_rpm = 6800.0
+max_rpm = 7000.0
+engine_inertia_kgm2 = 0.26
+final_drive = 3.20
+awd_front_split = 0.40
+lsd_preload_nm = 65.0
+lsd_power_lock = 0.50
+lsd_coast_lock = 0.25
+gear_ratios = [4.71, 3.14, 2.11, 1.67, 1.29, 1.00, 0.84, 0.67]
+shift_time_s = 0.070
+torque_curve_nm = [
+  [1200, 480],
+  [2250, 850],
+  [4500, 850],
+  [6000, 770],
+  [6800, 680]
+]
+
+[brakes]
+max_torque_nm = 6200.0
+bias_front = 0.63
+abs_enabled = true
+
+[steering]
+max_wheel_angle_deg = 270.0
+max_road_wheel_deg = 45.0
+steer_ratio = 14.8
+
+[ffb]
+gain = 0.86
+lpf_cutoff_hz = 48.0

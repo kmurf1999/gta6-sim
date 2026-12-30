@@ -17,6 +17,9 @@ struct CameraConfig {
     float max_slip_look_ahead_deg = 15.0f;
     float cabin_wheel_max_deg = 450.0f;
     bool scale_cabin_wheel = false;
+    // Minimum dwell time (seconds) for quick D-pad glance taps in hold mode before
+    // smoothly returning to center (0.0 = immediate return on release).
+    float tap_return_hold_s = 0.0f;
 };
 
 struct CameraOutput {
@@ -29,6 +32,18 @@ struct CameraOutput {
 class CameraController {
 public:
     void reset() noexcept;
+
+    /// Clears any latched toggle or tap-return glance so yaw glides back to forward.
+    void recenter() noexcept;
+
+    /// Returns true while camera yaw offset exceeds eps_rad (glancing or returning to center).
+    [[nodiscard]] bool is_yaw_active(float eps_rad = 0.005f) const noexcept;
+    [[nodiscard]] float current_yaw_rad() const noexcept { return yaw_offset_rad_; }
+
+    /// Computes 1:1 (or scaled) cabin steering wheel angle in radians (+ = LEFT, - = RIGHT).
+    [[nodiscard]] static float compute_cabin_wheel_rad(
+        const CameraConfig& cfg,
+        const input::WheelInputSnapshot& wheel) noexcept;
 
     [[nodiscard]] CameraOutput step(const CameraConfig& cfg,
                                     const input::WheelInputSnapshot& wheel,
@@ -48,6 +63,8 @@ private:
     float yaw_vel_rad_s_ = 0.0f;
     input::PovDir prev_pov_ = input::PovDir::Center;
     GlanceState toggle_state_ = GlanceState::None;
+    GlanceState tap_hold_state_ = GlanceState::None;
+    float tap_hold_remaining_s_ = 0.0f;
 };
 
 } // namespace gta6sim::camera

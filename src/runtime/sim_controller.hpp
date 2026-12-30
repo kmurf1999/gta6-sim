@@ -42,6 +42,15 @@ public:
     void set_hardware_config(const config::G920HardwareConfig& hw_cfg) noexcept {
         hw_cfg_ = &hw_cfg;
     }
+    void set_external_ffb_diagnostics(const ffb::FfbDiagnostics& diag, bool active) noexcept {
+        ext_ffb_diag_ = diag;
+        ext_ffb_active_ = active;
+        use_ext_ffb_diag_ = true;
+    }
+    void set_hud_live_meta(float brake_bias_front,
+                           std::int8_t tc_level,
+                           const char* surface_label,
+                           bool m3_abs_active = false) noexcept;
     void set_config(const SimControllerConfig& ctrl_cfg) noexcept;
 
     void reset(float initial_speed_mps = 0.0f, std::int8_t initial_gear = 1) noexcept;
@@ -98,6 +107,13 @@ private:
     input::WheelInputSnapshot last_wheel_{};
     input::FfbCommand last_ffb_cmd_{};
     ffb::FfbDiagnostics last_ffb_diag_{};
+    ffb::FfbDiagnostics ext_ffb_diag_{};
+    bool ext_ffb_active_ = false;
+    bool use_ext_ffb_diag_ = false;
+    float hud_brake_bias_front_ = 0.60f;
+    std::int8_t hud_tc_level_ = 0;
+    const char* hud_surface_label_ = nullptr;
+    bool hud_m3_abs_active_ = false;
     camera::CameraOutput last_camera_{};
     adapter::HudDrawList last_hud_{};
 };

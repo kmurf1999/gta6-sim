@@ -1,0 +1,77 @@
+# Canis Kamacho (kamacho) — Front-Engine 6.4L Hemi V8 4x4 Off-Roader (Jeep Crew Chief 715 inspired).
+# Inherits from configs/classes/suv.toml and auto-loads on model hash 0x42DC813EB4C33611.
+
+[meta]
+model_hash = 0xB4C33611
+name = "Canis Kamacho (V8 4x4 Off-Road)"
+class = "suv"
+
+[chassis]
+mass_kg = 2140.0
+wheelbase_m = 3.008
+track_front_m = 1.680
+track_rear_m = 1.680
+cg_height_m = 0.70
+front_weight_bias = 0.54
+aero_cd_a = 1.18
+aero_cl_a_front = 0.01
+aero_cl_a_rear = 0.03
+
+[suspension]
+spring_front_n_m = 44000.0
+spring_rear_n_m = 42000.0
+arb_front_nm_rad = 14000.0
+arb_rear_nm_rad = 11000.0
+travel_front_m = 0.25
+travel_rear_m = 0.26
+
+[tires]
+model = "pacejka"
+radius_front_m = 0.420
+radius_rear_m = 0.420
+mu_peak = 0.96
+mu_slide = 0.82
+cornering_stiffness_front_n_rad = 76000.0
+cornering_stiffness_rear_n_rad = 82000.0
+long_stiffness_n = 104000.0
+relaxation_length_m = 0.44
+load_sensitivity = 0.09
+pacejka_b = 7.8
+pacejka_c = 1.40
+pacejka_e = -0.15
+
+[drivetrain]
+layout = "awd"
+diff_type = "lsd"
+idle_rpm = 750.0
+redline_rpm = 6000.0
+max_rpm = 6250.0
+engine_inertia_kgm2 = 0.30
+final_drive = 3.73
+awd_front_split = 0.48
+lsd_preload_nm = 110.0
+lsd_power_lock = 0.75
+lsd_coast_lock = 0.40
+gear_ratios = [4.71, 3.14, 2.11, 1.67, 1.29, 1.00, 0.84, 0.67]
+shift_time_s = 0.11
+torque_curve_nm = [
+  [1000, 420],
+  [2400, 560],
+  [4300, 637],
+  [5400, 580],
+  [6000, 510]
+]
+
+[brakes]
+max_torque_nm = 4900.0
+bias_front = 0.62
+abs_enabled = true
+
+[steering]
+max_wheel_angle_deg = 270.0
+max_road_wheel_deg = 45.0
+steer_ratio = 15.8
+
+[ffb]
+gain = 0.82
+lpf_cutoff_hz = 45.0

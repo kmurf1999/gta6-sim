@@ -1,0 +1,68 @@
+# Bravado Gauntlet Hellfire (gauntlet4) — Front-Engine 6.2L Supercharged V8 RWD (Hellcat inspired).
+# Inherits from configs/classes/muscle_classic.toml and auto-loads on model hash 0x1E4C5B339626C217.
+
+[meta]
+model_hash = 0x9626C217
+name = "Bravado Gauntlet Hellfire (FE V8)"
+class = "muscle_classic"
+
+[chassis]
+mass_kg = 1920.0
+wheelbase_m = 2.950
+track_front_m = 1.625
+track_rear_m = 1.620
+cg_height_m = 0.49
+front_weight_bias = 0.56
+aero_cd_a = 0.84
+aero_cl_a_front = 0.08
+aero_cl_a_rear = 0.14
+
+[tires]
+model = "pacejka"
+radius_front_m = 0.350
+radius_rear_m = 0.355
+mu_peak = 1.12
+mu_slide = 0.86
+cornering_stiffness_front_n_rad = 92000.0
+cornering_stiffness_rear_n_rad = 94000.0
+long_stiffness_n = 128000.0
+relaxation_length_m = 0.36
+load_sensitivity = 0.10
+pacejka_b = 8.4
+pacejka_c = 1.46
+pacejka_e = -0.20
+
+[drivetrain]
+layout = "rwd"
+diff_type = "lsd"
+idle_rpm = 750.0
+redline_rpm = 6500.0
+max_rpm = 6700.0
+engine_inertia_kgm2 = 0.28
+final_drive = 3.70
+lsd_preload_nm = 75.0
+lsd_power_lock = 0.68
+lsd_coast_lock = 0.22
+gear_ratios = [2.97, 2.10, 1.46, 1.00, 0.74, 0.50]
+shift_time_s = 0.095
+torque_curve_nm = [
+  [1200, 560],
+  [2400, 770],
+  [4800, 889],
+  [6000, 825],
+  [6500, 760]
+]
+
+[brakes]
+max_torque_nm = 5400.0
+bias_front = 0.64
+abs_enabled = true
+
+[steering]
+max_wheel_angle_deg = 270.0
+max_road_wheel_deg = 45.0
+steer_ratio = 14.8
+
+[ffb]
+gain = 0.88
+lpf_cutoff_hz = 48.0

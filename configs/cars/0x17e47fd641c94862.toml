@@ -1,0 +1,69 @@
+# Emperor Sultan (sultan) — Turbo Boxer AWD Stage Rally Sedan (WRX STI / Lancer Evo inspired).
+# Inherits from configs/classes/rally.toml and auto-loads on model hash 0x17E47FD641C94862.
+
+[meta]
+model_hash = 0x41C94862
+name = "Emperor Sultan (AWD Rally)"
+class = "rally"
+
+[chassis]
+mass_kg = 1360.0
+wheelbase_m = 2.625
+track_front_m = 1.560
+track_rear_m = 1.560
+cg_height_m = 0.47
+front_weight_bias = 0.54
+aero_cd_a = 0.76
+aero_cl_a_front = 0.22
+aero_cl_a_rear = 0.40
+
+[tires]
+model = "pacejka"
+radius_front_m = 0.325
+radius_rear_m = 0.325
+mu_peak = 1.12
+mu_slide = 0.92
+cornering_stiffness_front_n_rad = 84000.0
+cornering_stiffness_rear_n_rad = 90000.0
+long_stiffness_n = 118000.0
+relaxation_length_m = 0.32
+load_sensitivity = 0.08
+pacejka_b = 8.4
+pacejka_c = 1.44
+pacejka_e = -0.18
+
+[drivetrain]
+layout = "awd"
+diff_type = "lsd"
+idle_rpm = 1000.0
+redline_rpm = 7600.0
+max_rpm = 7900.0
+engine_inertia_kgm2 = 0.17
+final_drive = 4.11
+awd_front_split = 0.45
+lsd_preload_nm = 100.0
+lsd_power_lock = 0.68
+lsd_coast_lock = 0.40
+gear_ratios = [3.63, 2.37, 1.76, 1.35, 1.06, 0.84]
+shift_time_s = 0.065
+torque_curve_nm = [
+  [1400, 240],
+  [3200, 420],
+  [4800, 485],
+  [6600, 440],
+  [7600, 380]
+]
+
+[brakes]
+max_torque_nm = 4800.0
+bias_front = 0.58
+abs_enabled = true
+
+[steering]
+max_wheel_angle_deg = 270.0
+max_road_wheel_deg = 45.0
+steer_ratio = 13.0
+
+[ffb]
+gain = 0.91
+lpf_cutoff_hz = 54.0

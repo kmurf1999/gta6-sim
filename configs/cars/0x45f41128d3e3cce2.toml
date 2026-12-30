@@ -1,0 +1,68 @@
+# Pfister Growler (growler) — Mid-Engine 4.0L NA Flat-6 RWD (Porsche 718 Cayman GT4 inspired).
+# Inherits from configs/classes/sports_modern.toml and auto-loads on model hash 0x45F41128D3E3CCE2.
+
+[meta]
+model_hash = 0xD3E3CCE2
+name = "Pfister Growler (MR Flat-6 RWD)"
+class = "sports_modern"
+
+[chassis]
+mass_kg = 1420.0
+wheelbase_m = 2.484
+track_front_m = 1.538
+track_rear_m = 1.534
+cg_height_m = 0.41
+front_weight_bias = 0.45
+aero_cd_a = 0.68
+aero_cl_a_front = 0.26
+aero_cl_a_rear = 0.46
+
+[tires]
+model = "pacejka"
+radius_front_m = 0.335
+radius_rear_m = 0.345
+mu_peak = 1.30
+mu_slide = 1.04
+cornering_stiffness_front_n_rad = 92000.0
+cornering_stiffness_rear_n_rad = 138000.0
+long_stiffness_n = 158000.0
+relaxation_length_m = 0.29
+load_sensitivity = 0.08
+pacejka_b = 9.2
+pacejka_c = 1.52
+pacejka_e = -0.28
+
+[drivetrain]
+layout = "rwd"
+diff_type = "lsd"
+idle_rpm = 950.0
+redline_rpm = 8000.0
+max_rpm = 8200.0
+engine_inertia_kgm2 = 0.16
+final_drive = 3.89
+lsd_preload_nm = 55.0
+lsd_power_lock = 0.55
+lsd_coast_lock = 0.28
+gear_ratios = [3.31, 1.95, 1.41, 1.13, 0.95, 0.81]
+shift_time_s = 0.070
+torque_curve_nm = [
+  [1500, 240],
+  [3800, 355],
+  [5500, 420],
+  [7200, 405],
+  [8000, 375]
+]
+
+[brakes]
+max_torque_nm = 5300.0
+bias_front = 0.60
+abs_enabled = true
+
+[steering]
+max_wheel_angle_deg = 270.0
+max_road_wheel_deg = 45.0
+steer_ratio = 13.6
+
+[ffb]
+gain = 0.93
+lpf_cutoff_hz = 55.0

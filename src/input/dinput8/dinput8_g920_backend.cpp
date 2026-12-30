@@ -18,6 +18,10 @@
 #include <dinput.h>
 #include <mmsystem.h>
 
+#ifndef DIDFT_OPTIONAL
+#define DIDFT_OPTIONAL 0x80000000UL
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -93,6 +97,7 @@ const DIDATAFORMAT kDiJoystick2DataFormat = {
 
 struct EnumContext {
     GUID instance_guid{};
+    std::uint16_t product_id = 0;
     bool found = false;
 };
 
@@ -108,9 +113,11 @@ BOOL CALLBACK enum_g920_callback(LPCDIDEVICEINSTANCEW inst, LPVOID ctx_ptr) noex
     const std::uint32_t vid_pid = static_cast<std::uint32_t>(inst->guidProduct.Data1);
     const std::uint16_t vid = static_cast<std::uint16_t>(vid_pid & 0xFFFFU);
     const std::uint16_t pid = static_cast<std::uint16_t>((vid_pid >> 16U) & 0xFFFFU);
-    if (vid == DInput8G920Backend::kLogitechVid && pid == DInput8G920Backend::kG920Pid) {
+    if (vid == DInput8G920Backend::kLogitechVid &&
+        DInput8G920Backend::is_supported_logitech_wheel_pid(pid)) {
         auto* ctx = static_cast<EnumContext*>(ctx_ptr);
         ctx->instance_guid = inst->guidInstance;
+        ctx->product_id = pid;
         ctx->found = true;
         return DIENUM_STOP;
     }
@@ -197,13 +204,56 @@ struct DInput8G920Backend::Impl {
     IDirectInputEffect* constant_fx = nullptr;
     IDirectInputEffect* damper_fx = nullptr;
     G920Conditioner conditioner{};
+    ffb::FfbProcessor ffb_proc{};
 
     float last_torque_sent = 0.0f;
     float last_damper_sent = -1.0f;
     bool ffb_started = false;
     bool damper_started = false;
+    bool leds_were_on = false;
+
+    // Official Logitech Steering Wheel SDK v9.1.1 DirectInput Escape payload (LogiPlayLedsDInput).
+    // Serialized cleanly inside Logitech G HUB's DirectInput driver on the same IDirectInputDevice8
+    // handle as FFB — zero raw HID handle contention and zero FFB conflict on G923 Xbox (C26E).
+    struct LogiLedsRpmData {
+        DWORD size;
+        DWORD version;
+        float current_rpm;
+        float first_led_rpm;
+        float redline_rpm;
+    };
+    static_assert(sizeof(LogiLedsRpmData) == 20U,
+                  "LogiLedsRpmData must match 20-byte Logitech SDK v9.1.1 Escape layout");
+
+    HRESULT send_rpm_leds(float current_rpm, float first_led_rpm, float redline_rpm) noexcept {
+        if (device == nullptr) {
+            return E_POINTER;
+        }
+        LogiLedsRpmData payload{};
+        payload.size = sizeof(LogiLedsRpmData);
+        payload.version = 1U;
+        payload.current_rpm = std::isfinite(current_rpm) ? std::max(0.0f, current_rpm) : 0.0f;
+        payload.first_led_rpm =
+            (std::isfinite(first_led_rpm) && first_led_rpm > 100.0f) ? first_led_rpm : 1000.0f;
+        payload.redline_rpm =
+            (std::isfinite(redline_rpm) && redline_rpm > payload.first_led_rpm + 100.0f)
+                ? redline_rpm
+                : (payload.first_led_rpm + 4000.0f);
+
+        DIEFFESCAPE esc{};
+        esc.dwSize = sizeof(DIEFFESCAPE);
+        esc.dwCommand = 0U; // LG_LEDS_RPM
+        esc.lpvInBuffer = &payload;
+        esc.cbInBuffer = sizeof(payload);
+        esc.lpvOutBuffer = nullptr;
+        esc.cbOutBuffer = 0U;
+        return device->Escape(&esc);
+    }
 
     void send_zero_torque() noexcept {
+        if (!ffb_started && !damper_started && last_torque_sent == 0.0f) {
+            return;
+        }
         if (constant_fx != nullptr) {
             DICONSTANTFORCE cf{};
             cf.lMagnitude = 0;
@@ -217,6 +267,9 @@ struct DInput8G920Backend::Impl {
         if (damper_fx != nullptr) {
             (void)damper_fx->Stop();
         }
+        if (device != nullptr) {
+            (void)device->SendForceFeedbackCommand(DISFFC_STOPALL);
+        }
         last_torque_sent = 0.0f;
         last_damper_sent = -1.0f;
         ffb_started = false;
@@ -224,6 +277,10 @@ struct DInput8G920Backend::Impl {
     }
 
     void release_device() noexcept {
+        if (leds_were_on && device != nullptr) {
+            (void)send_rpm_leds(0.0f, 1000.0f, 8000.0f);
+            leds_were_on = false;
+        }
         send_zero_torque();
         if (constant_fx != nullptr) {
             constant_fx->Release();
@@ -252,7 +309,8 @@ struct DInput8G920Backend::Impl {
         }
     }
 
-    bool open_device(HWND hwnd, bool background_coop) noexcept {
+    bool open_device(HWND hwnd, bool background_coop, std::uint16_t& out_pid) noexcept {
+        out_pid = 0U;
         if (di8 == nullptr) {
             return false;
         }
@@ -279,20 +337,26 @@ struct DInput8G920Backend::Impl {
             return false;
         }
 
-        const DWORD coop_flags =
+        const DWORD primary_flags =
             DISCL_EXCLUSIVE | (background_coop ? DISCL_BACKGROUND : DISCL_FOREGROUND);
-        if (FAILED(device->SetCooperativeLevel(coop_hwnd, coop_flags))) {
+        HRESULT coop_hr = device->SetCooperativeLevel(coop_hwnd, primary_flags);
+        if (FAILED(coop_hr) && background_coop) {
+            coop_hr = device->SetCooperativeLevel(coop_hwnd, DISCL_EXCLUSIVE | DISCL_FOREGROUND);
+        }
+        if (FAILED(coop_hr)) {
             release_device();
             return false;
         }
+        out_pid = ctx.product_id;
 
         // Normalize steering and pedal axes to [0, 65535].
         set_axis_range_0_65535(device, DIJOFS_X);
         set_axis_range_0_65535(device, DIJOFS_Y);
+        set_axis_range_0_65535(device, DIJOFS_Z);
         set_axis_range_0_65535(device, DIJOFS_RZ);
         set_axis_range_0_65535(device, DIJOFS_SLIDER(0));
 
-        // Disable hardware centering spring so sim_core owns 100% of steering feel.
+        // Disable hardware centering spring and clear any latched FFB state on acquire.
         DIPROPDWORD autocenter{};
         autocenter.diph.dwSize = sizeof(DIPROPDWORD);
         autocenter.diph.dwHeaderSize = sizeof(DIPROPHEADER);
@@ -300,6 +364,9 @@ struct DInput8G920Backend::Impl {
         autocenter.diph.dwHow = DIPH_DEVICE;
         autocenter.dwData = DIPROPAUTOCENTER_OFF;
         (void)device->SetProperty(DIPROP_AUTOCENTER, &autocenter.diph);
+        (void)device->SendForceFeedbackCommand(DISFFC_RESET);
+        (void)device->SendForceFeedbackCommand(DISFFC_SETACTUATORSON);
+        (void)device->SendForceFeedbackCommand(DISFFC_STOPALL);
 
         // Configure constant-force effect on X axis (non-zero Cartesian direction vector required).
         DWORD axes[1] = {DIJOFS_X};
@@ -344,6 +411,7 @@ struct DInput8G920Backend::Impl {
 
         (void)device->Acquire();
         conditioner.reset();
+        ffb_proc.reset();
         return true;
     }
 };
@@ -359,12 +427,95 @@ void DInput8G920Backend::set_hardware_config(const config::G920HardwareConfig& h
     hw_seqlock_.write(hw_cfg);
 }
 
+void DInput8G920Backend::set_live_sat_mode(bool enabled) noexcept {
+    live_sat_mode_.store(enabled, std::memory_order_release);
+}
+
+void DInput8G920Backend::set_use_m3_live_sat(bool enabled) noexcept {
+    use_m3_live_sat_.store(enabled, std::memory_order_release);
+}
+
+void DInput8G920Backend::set_ffb_driving_active(bool active) noexcept {
+    ffb_driving_active_.store(active, std::memory_order_release);
+}
+
+void DInput8G920Backend::submit_live_sat_physics(const LiveFfbPacket& pkt) noexcept {
+    LiveFfbPacket stamped = pkt;
+    if (stamped.timestamp_us == 0ULL) {
+        stamped.timestamp_us = steady_now_us();
+    }
+    m3_live_sat_seqlock_.write(stamped);
+}
+
+void DInput8G920Backend::submit_live_sat_script(const LiveFfbPacket& pkt) noexcept {
+    LiveFfbPacket stamped = pkt;
+    if (stamped.timestamp_us == 0ULL) {
+        stamped.timestamp_us = steady_now_us();
+    }
+    script_live_sat_seqlock_.write(stamped);
+}
+
+void DInput8G920Backend::set_ffb_car_config(const config::CarConfigPod& car_cfg) noexcept {
+    car_cfg_seqlock_.write(car_cfg);
+}
+
+void DInput8G920Backend::set_ffb_center_gamma(float gamma) noexcept {
+    const float clamped =
+        std::isfinite(gamma) ? std::clamp(gamma, 0.55f, 1.40f) : 1.00f;
+    ffb_center_gamma_.store(clamped, std::memory_order_relaxed);
+}
+
+void DInput8G920Backend::set_rpm_led_target(float current_rpm,
+                                            float first_led_rpm,
+                                            float redline_rpm,
+                                            bool active) noexcept {
+    RpmLedTarget tgt{};
+    tgt.current_rpm = std::isfinite(current_rpm) ? std::max(0.0f, current_rpm) : 0.0f;
+    tgt.first_led_rpm = std::isfinite(first_led_rpm) ? first_led_rpm : 5500.0f;
+    tgt.redline_rpm = std::isfinite(redline_rpm) ? redline_rpm : 8500.0f;
+    tgt.active = active;
+    rpm_led_seqlock_.write(tgt);
+}
+
+bool DInput8G920Backend::rpm_leds_supported() const noexcept {
+    return connected_.load(std::memory_order_acquire) &&
+           rpm_leds_supported_.load(std::memory_order_acquire);
+}
+
+std::int32_t DInput8G920Backend::last_led_escape_hr() const noexcept {
+    return last_led_escape_hr_.load(std::memory_order_acquire);
+}
+
+bool DInput8G920Backend::poll_ffb_diagnostics(ffb::FfbDiagnostics& out) const noexcept {
+    return ffb_diag_seqlock_.try_read(out);
+}
+
 void DInput8G920Backend::set_target_hwnd(void* hwnd) noexcept {
     target_hwnd_.store(hwnd, std::memory_order_release);
 }
 
 void DInput8G920Backend::set_background_coop(bool background) noexcept {
     background_coop_.store(background, std::memory_order_release);
+}
+
+void DInput8G920Backend::set_invert_ffb(bool invert) noexcept {
+    invert_ffb_.store(invert, std::memory_order_release);
+}
+
+bool DInput8G920Backend::invert_ffb() const noexcept {
+    return invert_ffb_.load(std::memory_order_acquire);
+}
+
+void DInput8G920Backend::set_brake_uses_z(bool use_z) noexcept {
+    brake_uses_z_.store(use_z, std::memory_order_release);
+}
+
+bool DInput8G920Backend::brake_uses_z() const noexcept {
+    return brake_uses_z_.load(std::memory_order_acquire);
+}
+
+bool DInput8G920Backend::poll_raw_diagnostics(G920RawDiagnostics& out) const noexcept {
+    return diag_seqlock_.try_read(out);
 }
 
 bool DInput8G920Backend::initialize() {
@@ -409,10 +560,13 @@ bool DInput8G920Backend::initialize() {
     }
 
     impl_ = impl;
-    connected_.store(
+    std::uint16_t detected_pid = 0U;
+    const bool opened_now =
         impl_->open_device(static_cast<HWND>(target_hwnd_.load(std::memory_order_acquire)),
-                           background_coop_.load(std::memory_order_acquire)),
-        std::memory_order_release);
+                           background_coop_.load(std::memory_order_acquire),
+                           detected_pid);
+    (void)detected_pid;
+    connected_.store(opened_now, std::memory_order_release);
 
     running_.store(true, std::memory_order_release);
     worker_ = std::thread(&DInput8G920Backend::worker_loop, this);
@@ -458,16 +612,43 @@ void DInput8G920Backend::worker_loop() noexcept {
     ScopedTimerResolution timer_res(1U);
     std::uint32_t backoff_ms = 20U;
     FfbCommand cmd{};
+    LiveFfbPacket m3_live_pkt{};
+    LiveFfbPacket script_live_pkt{};
+    config::CarConfigPod car_cfg{};
     config::G920HardwareConfig hw{};
+    RpmLedTarget led_tgt{};
+    std::uint64_t last_cmd_seq = 0ULL;
+    std::uint64_t last_cmd_change_us = 0ULL;
+    std::uint64_t last_led_send_us = 0ULL;
 
+    bool auto_detected_brake_axis = false;
+    auto next_tick = std::chrono::steady_clock::now();
+    constexpr auto kLoopPeriod = std::chrono::milliseconds(4); // Steady 250 Hz FFB clock
+    constexpr float kLoopHz = 250.0f;
+    constexpr std::uint64_t kLiveSatWatchdogUs = 150000ULL; // 150 ms pause/loading watchdog
+    constexpr std::uint64_t kLegacyCmdWatchdogUs = 250000ULL; // 250 ms legacy staleness watchdog
+    constexpr std::uint64_t kLedUpdatePeriodUs = 50000ULL; // 20 Hz Logitech DirectInput Escape LEDs
     while (running_.load(std::memory_order_acquire)) {
+        next_tick += kLoopPeriod;
+        const auto now_tp = std::chrono::steady_clock::now();
+        if (now_tp > next_tick + std::chrono::milliseconds(20)) {
+            next_tick = now_tp + kLoopPeriod;
+        }
         if (impl_->device == nullptr) {
+            std::uint16_t detected_pid = 0U;
             const bool opened = impl_->open_device(
                 static_cast<HWND>(target_hwnd_.load(std::memory_order_acquire)),
-                background_coop_.load(std::memory_order_acquire));
+                background_coop_.load(std::memory_order_acquire),
+                detected_pid);
+            (void)detected_pid;
+            auto_detected_brake_axis = false;
             connected_.store(opened, std::memory_order_release);
             if (!opened) {
                 input_seqlock_.write(WheelInputSnapshot{});
+                G920RawDiagnostics diag{};
+                diag.invert_ffb = invert_ffb_.load(std::memory_order_acquire);
+                diag.brake_uses_z = brake_uses_z_.load(std::memory_order_acquire);
+                diag_seqlock_.write(diag);
                 std::this_thread::sleep_for(std::chrono::milliseconds(backoff_ms));
                 backoff_ms = std::min(backoff_ms * 2U, 500U);
                 continue;
@@ -510,13 +691,26 @@ void DInput8G920Backend::worker_loop() noexcept {
         connected_.store(true, std::memory_order_release);
         backoff_ms = 20U;
         (void)hw_seqlock_.try_read(hw);
+        if (!auto_detected_brake_axis) {
+            // Logitech G920/G923 resting brake axis sits near 65535 while the unused Z/Rz axis sits at 0.
+            if (js.lRz > 40000 && js.lZ < 1000) {
+                brake_uses_z_.store(false, std::memory_order_release);
+                auto_detected_brake_axis = true;
+            } else if (js.lZ > 40000 && js.lRz < 1000) {
+                brake_uses_z_.store(true, std::memory_order_release);
+                auto_detected_brake_axis = true;
+            }
+        }
+        const bool use_z_brake = brake_uses_z_.load(std::memory_order_acquire);
+        const bool inv_ffb = invert_ffb_.load(std::memory_order_acquire);
 
         RawWheelAxes raw{};
         raw.connected = true;
         raw.timestamp_us = steady_now_us();
         raw.steer_raw = (static_cast<float>(js.lX) - 32767.5f) / 32767.5f;
         raw.throttle_raw = 1.0f - (static_cast<float>(js.lY) / 65535.0f);
-        raw.brake_raw = 1.0f - (static_cast<float>(js.lRz) / 65535.0f);
+        const LONG brake_axis = use_z_brake ? js.lZ : js.lRz;
+        raw.brake_raw = 1.0f - (static_cast<float>(brake_axis) / 65535.0f);
         raw.clutch_raw = 1.0f - (static_cast<float>(js.rglSlider[0]) / 65535.0f);
         raw.pov = decode_dinput_pov(js.rgdwPOV[0]);
         for (std::uint32_t b = 0; b < 32U; ++b) {
@@ -528,15 +722,65 @@ void DInput8G920Backend::worker_loop() noexcept {
         const WheelInputSnapshot snap = impl_->conditioner.condition(raw, hw);
         input_seqlock_.write(snap);
 
-        (void)ffb_seqlock_.try_read(cmd);
+        if (live_sat_mode_.load(std::memory_order_acquire)) {
+            (void)car_cfg_seqlock_.try_read(car_cfg);
+            const bool driving_active = ffb_driving_active_.load(std::memory_order_acquire);
+            impl_->ffb_proc.set_center_gamma(ffb_center_gamma_.load(std::memory_order_relaxed));
+
+            ffb::FfbDiagnostics ffb_diag{};
+            if (!driving_active) {
+                cmd = impl_->ffb_proc.evaluate_at_rate(
+                    sim::SatTelemetry{}, snap, car_cfg, hw, false, kLoopHz, &ffb_diag);
+            } else {
+                const bool use_m3 = use_m3_live_sat_.load(std::memory_order_acquire);
+                if (use_m3) {
+                    (void)m3_live_sat_seqlock_.try_read(m3_live_pkt);
+                } else {
+                    (void)script_live_sat_seqlock_.try_read(script_live_pkt);
+                }
+                const LiveFfbPacket& live_pkt = use_m3 ? m3_live_pkt : script_live_pkt;
+
+                bool ffb_active = live_pkt.active;
+                if (ffb_active) {
+                    if (live_pkt.timestamp_us == 0ULL ||
+                        (raw.timestamp_us >= live_pkt.timestamp_us &&
+                         (raw.timestamp_us - live_pkt.timestamp_us) > kLiveSatWatchdogUs)) {
+                        ffb_active = false;
+                    }
+                }
+
+                sim::SatTelemetry sat{};
+                sat.mz_left_nm = live_pkt.mz_left_nm;
+                sat.mz_right_nm = live_pkt.mz_right_nm;
+                sat.rack_torque_nm = live_pkt.mz_left_nm + live_pkt.mz_right_nm;
+                sat.curb_jolt = live_pkt.curb_jolt;
+                sat.speed_mps = live_pkt.speed_mps;
+
+                cmd = impl_->ffb_proc.evaluate_at_rate(
+                    sat, snap, car_cfg, hw, ffb_active, kLoopHz, &ffb_diag);
+            }
+            ffb_diag_seqlock_.write(ffb_diag);
+        } else {
+            (void)ffb_seqlock_.try_read(cmd);
+            if (cmd.sequence != last_cmd_seq || last_cmd_change_us == 0ULL) {
+                last_cmd_seq = cmd.sequence;
+                last_cmd_change_us = raw.timestamp_us;
+            } else if (cmd.enabled && raw.timestamp_us >= last_cmd_change_us &&
+                       (raw.timestamp_us - last_cmd_change_us) > kLegacyCmdWatchdogUs) {
+                cmd.enabled = false;
+            }
+        }
+
         if (!cmd.enabled) {
             impl_->send_zero_torque();
         } else {
             const float safe_torque =
                 std::isfinite(cmd.constant_torque_norm) ? cmd.constant_torque_norm : 0.0f;
-            const float torque = std::clamp(safe_torque, -1.0f, 1.0f);
+            const float signed_torque = inv_ffb ? -safe_torque : safe_torque;
+            const float torque = std::clamp(signed_torque, -1.0f, 1.0f);
+
             if (impl_->constant_fx != nullptr &&
-                (!impl_->ffb_started || std::abs(torque - impl_->last_torque_sent) > 0.002f)) {
+                (!impl_->ffb_started || std::abs(torque - impl_->last_torque_sent) > 0.0015f)) {
                 DICONSTANTFORCE cf{};
                 cf.lMagnitude = static_cast<LONG>(std::lround(torque * DI_FFNOMINALMAX));
                 DIEFFECT eff{};
@@ -555,7 +799,8 @@ void DInput8G920Backend::worker_loop() noexcept {
             }
 
             const float safe_damper = std::isfinite(cmd.damper_gain) ? cmd.damper_gain : 0.0f;
-            const float damper = std::clamp(safe_damper, 0.0f, 1.0f);
+            // Subtle 6% hardware damper floor cushions gear-tooth lash without numbing feel.
+            const float damper = std::clamp(std::max(safe_damper, 0.06f), 0.0f, 1.0f);
             if (impl_->damper_fx != nullptr &&
                 (!impl_->damper_started || std::abs(damper - impl_->last_damper_sent) > 0.005f)) {
                 const LONG coeff = static_cast<LONG>(std::lround(damper * DI_FFNOMINALMAX));
@@ -580,7 +825,44 @@ void DInput8G920Backend::worker_loop() noexcept {
             }
         }
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        // Official Logitech DirectInput Escape RPM LEDs (20 Hz while driving, immediate off on exit).
+        (void)rpm_led_seqlock_.try_read(led_tgt);
+        if (led_tgt.active) {
+            if (!impl_->leds_were_on ||
+                (raw.timestamp_us >= last_led_send_us &&
+                 (raw.timestamp_us - last_led_send_us) >= kLedUpdatePeriodUs)) {
+                const HRESULT led_hr = impl_->send_rpm_leds(
+                    led_tgt.current_rpm, led_tgt.first_led_rpm, led_tgt.redline_rpm);
+                last_led_send_us = raw.timestamp_us;
+                last_led_escape_hr_.store(static_cast<std::int32_t>(led_hr),
+                                          std::memory_order_release);
+                rpm_leds_supported_.store(SUCCEEDED(led_hr), std::memory_order_release);
+                impl_->leds_were_on = SUCCEEDED(led_hr);
+            }
+        } else if (impl_->leds_were_on) {
+            (void)impl_->send_rpm_leds(0.0f, 1000.0f, 8000.0f);
+            impl_->leds_were_on = false;
+            last_led_send_us = raw.timestamp_us;
+        }
+
+        G920RawDiagnostics diag{};
+        diag.connected = true;
+        diag.has_constant_fx = (impl_->constant_fx != nullptr);
+        diag.has_damper_fx = (impl_->damper_fx != nullptr);
+        diag.invert_ffb = inv_ffb;
+        diag.brake_uses_z = use_z_brake;
+        diag.raw_lx = static_cast<std::int32_t>(js.lX);
+        diag.raw_ly = static_cast<std::int32_t>(js.lY);
+        diag.raw_lz = static_cast<std::int32_t>(js.lZ);
+        diag.raw_lrz = static_cast<std::int32_t>(js.lRz);
+        diag.raw_slider0 = static_cast<std::int32_t>(js.rglSlider[0]);
+        diag.raw_pov = static_cast<std::uint32_t>(js.rgdwPOV[0]);
+        diag.buttons_mask = raw.buttons_mask;
+        diag.last_torque_sent = impl_->ffb_started ? impl_->last_torque_sent : 0.0f;
+        diag.last_damper_sent = impl_->damper_started ? impl_->last_damper_sent : 0.0f;
+        diag_seqlock_.write(diag);
+
+        std::this_thread::sleep_until(next_tick);
     }
 
     if (impl_ != nullptr) {

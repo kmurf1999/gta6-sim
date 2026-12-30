@@ -21,6 +21,17 @@ SimController::SimController(adapter::IGameAdapter& adapter,
     reset(0.0f, 1);
 }
 
+void SimController::set_hud_live_meta(float brake_bias_front,
+                                      std::int8_t tc_level,
+                                      const char* surface_label,
+                                      bool m3_abs_active) noexcept {
+    hud_brake_bias_front_ =
+        std::isfinite(brake_bias_front) ? std::clamp(brake_bias_front, 0.30f, 0.85f) : 0.60f;
+    hud_tc_level_ = std::clamp<std::int8_t>(tc_level, 0, 9);
+    hud_surface_label_ = surface_label;
+    hud_m3_abs_active_ = m3_abs_active;
+}
+
 void SimController::set_config(const SimControllerConfig& ctrl_cfg) noexcept {
     ctrl_cfg_ = ctrl_cfg;
     conditioner_.set_paddle_config(ctrl_cfg_.shift_down_button_mask,
@@ -92,23 +103,34 @@ std::uint32_t SimController::step_physics(float dt_s) noexcept {
                                 ((wheel_snap.buttons_mask & ctrl_cfg_.handbrake_button_mask) != 0U);
             aux.handbrake_norm = btn_hb ? 1.0f : snap.handbrake_in;
 
-            last_step_ = solver_.step_fixed(car_cfg, snap, wheel_snap, ctrl_cfg_.physics_mode, aux);
+            // Sync solver steering lock with effective lock-to-lock (matches game steering rack 1:1).
+            const float eff_half_lock =
+                (hw_cfg.wheel_lock_deg >= 180.0f)
+                    ? (0.5f * hw_cfg.wheel_lock_deg)
+                    : std::max(car_cfg.steering.max_wheel_angle_deg, 90.0f);
+            input::WheelInputSnapshot solver_wheel = wheel_snap;
+            solver_wheel.steer_norm =
+                math::clamp(wheel_snap.steer_angle_deg / std::max(eff_half_lock, 90.0f), -1.0f, 1.0f);
+
+            last_step_ = solver_.step_fixed(car_cfg, snap, solver_wheel, ctrl_cfg_.physics_mode, aux);
         } else {
             last_step_.sat = sim::SatTelemetry{};
         }
 
-        input::FfbCommand ffb_cmd{};
-        if (ffb_.ingest_physics_sample(
-                last_step_.sat, wheel_snap, car_cfg, hw_cfg, ffb_active, ffb_cmd, &last_ffb_diag_)) {
-            last_ffb_cmd_ = ffb_cmd;
-            (void)wheel_.submit_ffb(ffb_cmd);
+        if (!use_ext_ffb_diag_) {
+            input::FfbCommand ffb_cmd{};
+            if (ffb_.ingest_physics_sample(
+                    last_step_.sat, wheel_snap, car_cfg, hw_cfg, ffb_active, ffb_cmd, &last_ffb_diag_)) {
+                last_ffb_cmd_ = ffb_cmd;
+                (void)wheel_.submit_ffb(ffb_cmd);
+            }
         }
     }
 
     if (substeps > 0U && driving_active) {
         (void)adapter_.submit_physics(last_step_.physics_cmd);
         (void)adapter_.submit_drivetrain(last_step_.drivetrain_cmd);
-    } else if (substeps == 0U && !ffb_active && last_ffb_cmd_.enabled) {
+    } else if (!use_ext_ffb_diag_ && substeps == 0U && !ffb_active && last_ffb_cmd_.enabled) {
         input::FfbCommand ffb_cmd{};
         (void)ffb_.ingest_physics_sample(
             sim::SatTelemetry{}, wheel_snap, car_cfg, hw_cfg, false, ffb_cmd, &last_ffb_diag_);
@@ -163,15 +185,32 @@ void SimController::step_frame(float dt_s) noexcept {
 
     hud::HudInput hud_in{};
     hud_in.telemetry = last_step_.telemetry;
-    hud_in.ffb = last_ffb_diag_;
+    hud_in.ffb = use_ext_ffb_diag_ ? ext_ffb_diag_ : last_ffb_diag_;
     hud_in.transmission_mode = ctrl_cfg_.transmission_mode;
     hud_in.wheel = wheel_snap;
     hud_in.physics_mode = ctrl_cfg_.physics_mode;
-    hud_in.ffb_enabled = ctrl_cfg_.ffb_enabled && driving_active && wheel_snap.connected;
+    hud_in.ffb_enabled =
+        (use_ext_ffb_diag_ ? ext_ffb_active_ : ctrl_cfg_.ffb_enabled) && driving_active &&
+        wheel_snap.connected;
     hud_in.redline_rpm = car_cfg.drivetrain.redline_rpm;
     hud_in.max_rpm = car_cfg.drivetrain.max_rpm;
+    if (has_snap && snap.in_vehicle) {
+        if (std::isfinite(snap.engine_rpm) && snap.engine_rpm > 100.0f) {
+            hud_in.telemetry.engine_rpm = snap.engine_rpm;
+        }
+        if (std::isfinite(snap.engine_redline_rpm) && snap.engine_redline_rpm > 1500.0f) {
+            hud_in.max_rpm = snap.engine_redline_rpm;
+            hud_in.redline_rpm = snap.engine_redline_rpm * 0.94f;
+        }
+    }
     hud_in.max_wheel_angle_deg =
         std::min(car_cfg.steering.max_wheel_angle_deg, hw_cfg.wheel_range_deg * 0.5f);
+    hud_in.brake_bias_front = hud_brake_bias_front_;
+    hud_in.tc_level = hud_tc_level_;
+    hud_in.surface_label = hud_surface_label_;
+    if (hud_m3_abs_active_) {
+        hud_in.telemetry.abs_active[0] = true;
+    }
 
     hud_.build(ctrl_cfg_.hud, hud_in, last_hud_);
     adapter_.submit_hud(last_hud_);

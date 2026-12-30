@@ -584,14 +584,23 @@ bool validate_g920_hardware_config(const G920HardwareConfig& cfg,
                                    std::vector<std::string>& errors) {
     errors.clear();
     check_positive(cfg.wheel_range_deg, "wheel.range_deg", errors);
+    check_range(cfg.wheel_lock_deg, 0.0f, 1080.0f, "wheel.lock_deg", errors);
     check_range(cfg.steer_deadzone, 0.0f, 0.25f, "wheel.steer_deadzone", errors);
     check_range(cfg.throttle_deadzone, 0.0f, 0.25f, "pedals.throttle_deadzone", errors);
+    check_range(cfg.throttle_max_cutoff, 0.35f, 1.0f, "pedals.throttle_max_cutoff", errors);
     check_range(cfg.brake_deadzone, 0.0f, 0.25f, "pedals.brake_deadzone", errors);
+    check_range(cfg.brake_max_cutoff, 0.35f, 1.0f, "pedals.brake_max_cutoff", errors);
+    check_range(cfg.brake_force_factor, 0.0f, 4.0f, "pedals.brake_force_factor", errors);
     check_range(cfg.clutch_deadzone, 0.0f, 0.25f, "pedals.clutch_deadzone", errors);
+    check_range(cfg.clutch_max_cutoff, 0.35f, 1.0f, "pedals.clutch_max_cutoff", errors);
     check_non_negative(cfg.ffb_master_gain, "ffb.master_gain", errors);
+    check_range(cfg.ffb_damping, 0.0f, 1.0f, "ffb.damping", errors);
+    check_range(cfg.ffb_min_force, 0.0f, 0.35f, "ffb.min_force", errors);
     check_positive(cfg.ffb_lpf_cutoff_hz, "ffb.lpf_cutoff_hz", errors);
     check_positive(cfg.ffb_slew_rate_per_s, "ffb.slew_rate_per_s", errors);
     check_non_negative(cfg.ffb_soft_lock_stiffness, "ffb.soft_lock_stiffness", errors);
+    check_range(cfg.tire_audio_volume, 0.0f, 1.0f, "audio.tire_scrub_volume", errors);
+    check_range(cfg.engine_audio_volume, 0.0f, 1.0f, "audio.engine_volume", errors);
 
     if (cfg.brake_rubber_curve.count < 2 ||
         cfg.brake_rubber_curve.count > cfg.brake_rubber_curve.points.size()) {
@@ -623,15 +632,25 @@ bool load_g920_hardware_config(const fs::path& path,
 
     G920HardwareConfig cfg{};
     if (!read_float_opt(doc, "wheel.range_deg", cfg.wheel_range_deg, err) ||
+        !read_float_opt(doc, "wheel.lock_deg", cfg.wheel_lock_deg, err) ||
         !read_float_opt(doc, "wheel.steer_deadzone", cfg.steer_deadzone, err) ||
         !read_float_opt(doc, "pedals.throttle_deadzone", cfg.throttle_deadzone, err) ||
+        !read_float_opt(doc, "pedals.throttle_max_cutoff", cfg.throttle_max_cutoff, err) ||
         !read_float_opt(doc, "pedals.brake_deadzone", cfg.brake_deadzone, err) ||
+        !read_float_opt(doc, "pedals.brake_max_cutoff", cfg.brake_max_cutoff, err) ||
+        !read_float_opt(doc, "pedals.brake_force_factor", cfg.brake_force_factor, err) ||
         !read_float_opt(doc, "pedals.clutch_deadzone", cfg.clutch_deadzone, err) ||
+        !read_float_opt(doc, "pedals.clutch_max_cutoff", cfg.clutch_max_cutoff, err) ||
         !read_curve_opt(doc, "pedals.brake_rubber_curve", cfg.brake_rubber_curve, err) ||
         !read_float_opt(doc, "ffb.master_gain", cfg.ffb_master_gain, err) ||
+        !read_float_opt(doc, "ffb.damping", cfg.ffb_damping, err) ||
+        !read_float_opt(doc, "ffb.min_force", cfg.ffb_min_force, err) ||
         !read_float_opt(doc, "ffb.lpf_cutoff_hz", cfg.ffb_lpf_cutoff_hz, err) ||
         !read_float_opt(doc, "ffb.slew_rate_per_s", cfg.ffb_slew_rate_per_s, err) ||
         !read_float_opt(doc, "ffb.soft_lock_stiffness", cfg.ffb_soft_lock_stiffness, err) ||
+        !read_float_opt(doc, "audio.tire_scrub_volume", cfg.tire_audio_volume, err) ||
+        !read_float_opt(doc, "audio.engine_volume", cfg.engine_audio_volume, err) ||
+        !read_bool_opt(doc, "ffb.invert", cfg.invert_ffb, err) ||
         !read_bool_opt(doc, "ffb.enable_wheelcheck_lut", cfg.enable_wheelcheck_lut, err) ||
         !read_str_opt(doc, "ffb.wheelcheck_lut_path", cfg.wheelcheck_lut_path, err)) {
         return false;

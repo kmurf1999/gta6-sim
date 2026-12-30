@@ -20,6 +20,35 @@ void CameraController::reset() noexcept {
     yaw_vel_rad_s_ = 0.0f;
     prev_pov_ = input::PovDir::Center;
     toggle_state_ = GlanceState::None;
+    tap_hold_state_ = GlanceState::None;
+    tap_hold_remaining_s_ = 0.0f;
+}
+
+void CameraController::recenter() noexcept {
+    toggle_state_ = GlanceState::None;
+    tap_hold_state_ = GlanceState::None;
+    tap_hold_remaining_s_ = 0.0f;
+}
+
+bool CameraController::is_yaw_active(float eps_rad) const noexcept {
+    const float eps = std::max(0.0f, sanitize(eps_rad));
+    return std::abs(yaw_offset_rad_) > eps;
+}
+
+float CameraController::compute_cabin_wheel_rad(
+    const CameraConfig& cfg,
+    const input::WheelInputSnapshot& wheel) noexcept {
+    if (!wheel.connected) {
+        return 0.0f;
+    }
+    // Cabin wheel angle: + = LEFT (CCW), - = RIGHT (CW).
+    // WheelInputSnapshot uses + = RIGHT (CW), so negate.
+    const float max_cabin_deg = std::max(1.0f, sanitize(cfg.cabin_wheel_max_deg));
+    const float cabin_deg =
+        cfg.scale_cabin_wheel
+            ? (-math::clamp(sanitize(wheel.steer_norm), -1.0f, 1.0f) * max_cabin_deg)
+            : math::clamp(-sanitize(wheel.steer_angle_deg), -max_cabin_deg, max_cabin_deg);
+    return math::deg_to_rad(cabin_deg);
 }
 
 CameraOutput CameraController::step(const CameraConfig& cfg,
@@ -27,11 +56,21 @@ CameraOutput CameraController::step(const CameraConfig& cfg,
                                     float speed_mps,
                                     float rear_slip_angle_rad,
                                     float dt_s) noexcept {
+    const float dt = (std::isfinite(dt_s) && dt_s > 0.0f) ? std::min(dt_s, 0.1f) : 0.0f;
+    const input::PovDir eff_pov = wheel.connected ? wheel.pov : input::PovDir::Center;
+    if (!wheel.connected) {
+        toggle_state_ = GlanceState::None;
+        tap_hold_state_ = GlanceState::None;
+        tap_hold_remaining_s_ = 0.0f;
+    }
+
     GlanceState active_glance = GlanceState::None;
 
     if (cfg.glance_toggle_mode) {
-        if (wheel.pov != prev_pov_) {
-            switch (wheel.pov) {
+        tap_hold_state_ = GlanceState::None;
+        tap_hold_remaining_s_ = 0.0f;
+        if (eff_pov != prev_pov_) {
+            switch (eff_pov) {
             case input::PovDir::Left:
                 toggle_state_ = (toggle_state_ == GlanceState::Left) ? GlanceState::None
                                                                      : GlanceState::Left;
@@ -54,23 +93,53 @@ CameraOutput CameraController::step(const CameraConfig& cfg,
         active_glance = toggle_state_;
     } else {
         toggle_state_ = GlanceState::None;
-        switch (wheel.pov) {
+        GlanceState held_glance = GlanceState::None;
+        switch (eff_pov) {
         case input::PovDir::Left:
-            active_glance = GlanceState::Left;
+            held_glance = GlanceState::Left;
             break;
         case input::PovDir::Right:
-            active_glance = GlanceState::Right;
+            held_glance = GlanceState::Right;
             break;
         case input::PovDir::Down:
-            active_glance = GlanceState::Rear;
+            held_glance = GlanceState::Rear;
             break;
         case input::PovDir::Up:
+            held_glance = GlanceState::None;
+            tap_hold_state_ = GlanceState::None;
+            tap_hold_remaining_s_ = 0.0f;
+            break;
         case input::PovDir::Center:
-            active_glance = GlanceState::None;
+            held_glance = GlanceState::None;
             break;
         }
+
+        const float min_tap_hold_s = math::clamp(sanitize(cfg.tap_return_hold_s), 0.0f, 1.0f);
+        if (held_glance != GlanceState::None) {
+            if (eff_pov != prev_pov_ && min_tap_hold_s > 0.0f) {
+                tap_hold_state_ = held_glance;
+                tap_hold_remaining_s_ = min_tap_hold_s;
+            } else if (tap_hold_remaining_s_ > 0.0f) {
+                tap_hold_remaining_s_ = std::max(0.0f, tap_hold_remaining_s_ - dt);
+                if (tap_hold_remaining_s_ <= 0.0f) {
+                    tap_hold_state_ = GlanceState::None;
+                }
+            }
+            active_glance = held_glance;
+        } else if (min_tap_hold_s > 0.0f && tap_hold_remaining_s_ > 0.0f &&
+                   tap_hold_state_ != GlanceState::None) {
+            active_glance = tap_hold_state_;
+            tap_hold_remaining_s_ = std::max(0.0f, tap_hold_remaining_s_ - dt);
+            if (tap_hold_remaining_s_ <= 0.0f) {
+                tap_hold_state_ = GlanceState::None;
+            }
+        } else {
+            tap_hold_state_ = GlanceState::None;
+            tap_hold_remaining_s_ = 0.0f;
+            active_glance = GlanceState::None;
+        }
     }
-    prev_pov_ = wheel.pov;
+    prev_pov_ = eff_pov;
 
     const bool is_glancing = (active_glance != GlanceState::None);
     const float glance_rad = math::deg_to_rad(math::clamp(sanitize(cfg.glance_angle_deg), 0.0f, 179.0f));
@@ -105,8 +174,7 @@ CameraOutput CameraController::step(const CameraConfig& cfg,
 
     // Exact closed-form critically damped 2nd-order step (zeta = 1.0, zero overshoot).
     const float wn = 2.0f * math::kPi * math::clamp(sanitize(cfg.glance_response_hz), 0.5f, 60.0f);
-    if (std::isfinite(dt_s) && dt_s > 0.0f) {
-        const float dt = std::min(dt_s, 0.1f);
+    if (dt > 0.0f) {
         const float e0 = yaw_offset_rad_ - target_yaw_rad;
         const float v0 = yaw_vel_rad_s_;
         const float exp_term = std::exp(-wn * dt);
@@ -114,20 +182,17 @@ CameraOutput CameraController::step(const CameraConfig& cfg,
         const float c2 = v0 + wn * e0;
         yaw_offset_rad_ = target_yaw_rad + (c1 + c2 * dt) * exp_term;
         yaw_vel_rad_s_ = (v0 - wn * c2 * dt) * exp_term;
+        if (std::abs(yaw_offset_rad_ - target_yaw_rad) < 1e-4f &&
+            std::abs(yaw_vel_rad_s_) < 1e-3f) {
+            yaw_offset_rad_ = target_yaw_rad;
+            yaw_vel_rad_s_ = 0.0f;
+        }
     }
-
-    // Cabin wheel angle: + = LEFT (CCW), - = RIGHT (CW).
-    // WheelInputSnapshot uses + = RIGHT (CW), so negate.
-    const float max_cabin_deg = std::max(1.0f, sanitize(cfg.cabin_wheel_max_deg));
-    const float cabin_deg =
-        cfg.scale_cabin_wheel
-            ? (-math::clamp(sanitize(wheel.steer_norm), -1.0f, 1.0f) * max_cabin_deg)
-            : math::clamp(-sanitize(wheel.steer_angle_deg), -max_cabin_deg, max_cabin_deg);
 
     CameraOutput out{};
     out.look_yaw_offset_rad = yaw_offset_rad_;
     out.look_pitch_offset_rad = 0.0f;
-    out.cabin_wheel_angle_rad = math::deg_to_rad(cabin_deg);
+    out.cabin_wheel_angle_rad = compute_cabin_wheel_rad(cfg, wheel);
     out.is_glancing = is_glancing;
     return out;
 }

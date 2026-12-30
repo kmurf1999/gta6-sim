@@ -41,7 +41,7 @@ target_compile_features(gta6sim_core PUBLIC cxx_std_20)
 target_compile_options(gta6sim_core
     PRIVATE
         $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic -Werror>
-        $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX>
+        $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX /wd4324>
 )
 
 add_executable(sim_runner
@@ -56,7 +56,7 @@ target_link_libraries(sim_runner
 target_compile_options(sim_runner
     PRIVATE
         $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic -Werror>
-        $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX>
+        $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX /wd4324>
 )
 
 if(GTA6SIM_BUILD_PLUGIN)
@@ -73,6 +73,8 @@ if(GTA6SIM_BUILD_PLUGIN)
     add_library(gta6_sim SHARED
         src/plugin_main.cpp
         src/adapter/vise/vise_game_adapter.cpp
+        src/adapter/vise/vise_overlay_ui.cpp
+        src/audio/tire_audio_synth.cpp
         src/input/dinput8/dinput8_g920_backend.cpp
     )
 
@@ -102,7 +104,7 @@ if(GTA6SIM_BUILD_PLUGIN)
     target_compile_options(gta6_sim
         PRIVATE
             $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic -Werror>
-            $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX>
+            $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX /wd4324>
     )
 endif()
 
@@ -132,7 +134,7 @@ if(GTA6SIM_BUILD_TESTS)
     target_compile_options(gta6sim_tests
         PRIVATE
             $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic -Werror>
-            $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX>
+            $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX /wd4324>
     )
 
     catch_discover_tests(gta6sim_tests)

@@ -1,14 +1,19 @@
-# Logitech G920 hardware calibration & FFB conditioning defaults.
+# Logitech G920 / G923 hardware calibration & iRacing-style FFB defaults.
 
 [wheel]
 range_deg = 900.0
+lock_deg = 540.0
 steer_deadzone = 0.004
 
 [pedals]
 throttle_deadzone = 0.010
+throttle_max_cutoff = 0.980
 brake_deadzone = 0.012
+brake_max_cutoff = 0.850
+brake_force_factor = 1.800
 clutch_deadzone = 0.020
-# 3-point rubber stopper compensation curve: [physical_travel, hydraulic_demand]
+clutch_max_cutoff = 0.950
+# Optional fallback 3-point curve (used only if brake_force_factor < 0.5)
 brake_rubber_curve = [
   [0.00, 0.00],
   [0.65, 0.42],
@@ -16,9 +21,16 @@ brake_rubber_curve = [
 ]
 
 [ffb]
-master_gain = 1.0
-lpf_cutoff_hz = 55.0
-slew_rate_per_s = 14.0
-soft_lock_stiffness = 0.85
+master_gain = 0.40
+damping = 0.25
+min_force = 0.00
+lpf_cutoff_hz = 45.000
+slew_rate_per_s = 12.000
+soft_lock_stiffness = 0.60
+invert = true
 enable_wheelcheck_lut = false
 wheelcheck_lut_path = "configs/hardware/wheelcheck_g920.csv"
+
+[audio]
+tire_scrub_volume = 0.55
+engine_volume = 0.000

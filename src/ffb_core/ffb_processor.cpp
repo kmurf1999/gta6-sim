@@ -53,6 +53,10 @@ void FfbProcessor::reset_filter_and_decimator() noexcept {
     clip_ratio_ema_ = 0.0f;
 }
 
+void FfbProcessor::set_center_gamma(float gamma) noexcept {
+    center_gamma_ = std::isfinite(gamma) ? math::clamp(gamma, 0.55f, 1.40f) : 1.0f;
+}
+
 void FfbProcessor::reset() noexcept {
     lpf_ = math::ButterworthLPF{};
     decim_sum_ = sim::SatTelemetry{};
@@ -115,6 +119,21 @@ input::FfbCommand FfbProcessor::evaluate_160hz(const sim::SatTelemetry& sat,
                                                const config::G920HardwareConfig& hw,
                                                bool active,
                                                FfbDiagnostics* out_diag) noexcept {
+    return evaluate_at_rate(sat, wheel, cfg, hw, active, kFfbHz, out_diag);
+}
+
+input::FfbCommand FfbProcessor::evaluate_at_rate(const sim::SatTelemetry& sat,
+                                                 const input::WheelInputSnapshot& wheel,
+                                                 const config::CarConfigPod& cfg,
+                                                 const config::G920HardwareConfig& hw,
+                                                 bool active,
+                                                 float sample_rate_hz,
+                                                 FfbDiagnostics* out_diag) noexcept {
+    const float fs_hz =
+        (std::isfinite(sample_rate_hz) && sample_rate_hz >= 20.0f && sample_rate_hz <= 2000.0f)
+            ? sample_rate_hz
+            : kFfbHz;
+
     // 1. Safety shutdown when disabled or wheel disconnected.
     if (!active || !wheel.connected) {
         reset_filter_and_decimator();
@@ -148,22 +167,23 @@ input::FfbCommand FfbProcessor::evaluate_160hz(const sim::SatTelemetry& sat,
     //    +constant_torque_norm pushes RIGHT/CW, so column torque must be negated.
     const float steer_ratio = std::max(sanitize(cfg.steering.steer_ratio), 1.0f);
     const float column_torque_nm = -rack_torque_nm / steer_ratio;
-    const float curb_impulse = math::clamp(curb_jolt, -1.0f, 1.0f) * 0.08f;
     const float gain = std::max(0.0f, sanitize(cfg.ffb.gain));
     const float master_gain = std::max(0.0f, sanitize(hw.ffb_master_gain));
-    const float raw_norm = (column_torque_nm / kRefColumnTorqueNm + curb_impulse) * gain * master_gain;
+    const float raw_norm = (column_torque_nm / kRefColumnTorqueNm) * gain * master_gain;
 
-    // 4. Lazy 2nd-order Butterworth LPF reconfiguration at 160 Hz (state-preserving on hot-reload).
+    // 4. Lazy 2nd-order Butterworth LPF reconfiguration at fs_hz (state-preserving on hot-reload).
     const float cfg_cutoff = sanitize(cfg.ffb.lpf_cutoff_hz);
     const float hw_cutoff = sanitize(hw.ffb_lpf_cutoff_hz);
     const float min_cutoff = (cfg_cutoff > 0.0f && hw_cutoff > 0.0f)
                                  ? std::min(cfg_cutoff, hw_cutoff)
                                  : std::max(cfg_cutoff, hw_cutoff);
-    const float effective_cutoff = math::clamp(min_cutoff, 15.0f, 68.0f);
+    const float max_cutoff = std::min(95.0f, 0.425f * fs_hz);
+    const float effective_cutoff = math::clamp(min_cutoff, 8.0f, std::max(8.0f, max_cutoff));
     if (!lpf_.is_configured()) {
-        (void)lpf_.configure(effective_cutoff, kFfbHz);
-    } else if (std::abs(effective_cutoff - lpf_.cutoff_hz()) > 0.1f) {
-        (void)lpf_.reconfigure_preserve_state(effective_cutoff, kFfbHz, last_filtered_norm_);
+        (void)lpf_.configure(effective_cutoff, fs_hz);
+    } else if (std::abs(effective_cutoff - lpf_.cutoff_hz()) > 0.1f ||
+               std::abs(fs_hz - lpf_.sample_rate_hz()) > 0.1f) {
+        (void)lpf_.reconfigure_preserve_state(effective_cutoff, fs_hz, last_filtered_norm_);
     }
     const float filtered_norm = lpf_.process(raw_norm);
     last_filtered_norm_ = filtered_norm;
@@ -174,7 +194,7 @@ input::FfbCommand FfbProcessor::evaluate_160hz(const sim::SatTelemetry& sat,
     const float min_slew = (cfg_slew > 0.0f && hw_slew > 0.0f)
                                ? std::min(cfg_slew, hw_slew)
                                : std::max(cfg_slew, hw_slew);
-    const float max_step = std::max(min_slew, 1.0f) / kFfbHz;
+    const float max_step = std::max(min_slew, 1.0f) / fs_hz;
     const float delta = math::clamp(filtered_norm - slew_state_, -max_step, max_step);
     const float slew_out = slew_state_ + delta;
     slew_state_ = slew_out;
@@ -183,22 +203,35 @@ input::FfbCommand FfbProcessor::evaluate_160hz(const sim::SatTelemetry& sat,
     const float knee = math::clamp(sanitize(cfg.ffb.soft_knee_start), 0.3f, 0.98f);
     const float post_knee = apply_soft_knee(slew_out, knee);
     const bool is_clipping = (std::abs(slew_out) >= 0.95f);
-    constexpr float kClipEmaAlpha = 0.05f;
-    clip_ratio_ema_ += kClipEmaAlpha * ((is_clipping ? 1.0f : 0.0f) - clip_ratio_ema_);
+    const float clip_ema_alpha =
+        (fs_hz == kFfbHz) ? 0.05f : math::clamp(0.05f * (kFfbHz / fs_hz), 0.005f, 0.2f);
+    clip_ratio_ema_ += clip_ema_alpha * ((is_clipping ? 1.0f : 0.0f) - clip_ratio_ema_);
 
-    // 7. G920 deadzone / WheelCheck LUT compensation.
-    float comp_norm = 0.0f;
-    if (hw.enable_wheelcheck_lut && hw.wheelcheck_lut.count >= 2U) {
-        const float abs_u = math::clamp(std::abs(post_knee), 0.0f, 1.0f);
-        const float lut_out = math::clamp(sanitize(hw.wheelcheck_lut.eval(abs_u)), 0.0f, 1.0f);
-        comp_norm = (abs_u <= 1e-7f) ? 0.0f : std::copysign(lut_out, post_knee);
-    } else {
-        comp_norm = apply_smooth_min_force_boost(post_knee, sanitize(cfg.ffb.min_force_boost));
+    // 7. Center linearization gamma (G923 gear-drive deadzone feel) + LUT / min-force compensation.
+    float shaped_norm = post_knee;
+    if (std::abs(center_gamma_ - 1.0f) > 1e-3f) {
+        const float abs_v = math::clamp(std::abs(shaped_norm), 0.0f, 1.0f);
+        shaped_norm = (abs_v <= 1e-7f)
+                          ? 0.0f
+                          : std::copysign(std::pow(abs_v, center_gamma_), shaped_norm);
     }
 
-    // 8. Per-car soft-lock wall (quadratic spring + inward velocity damping, active at 0 m/s).
+    float comp_norm = 0.0f;
+    if (hw.enable_wheelcheck_lut && hw.wheelcheck_lut.count >= 2U) {
+        const float abs_u = math::clamp(std::abs(shaped_norm), 0.0f, 1.0f);
+        const float lut_out = math::clamp(sanitize(hw.wheelcheck_lut.eval(abs_u)), 0.0f, 1.0f);
+        comp_norm = (abs_u <= 1e-7f) ? 0.0f : std::copysign(lut_out, shaped_norm);
+    } else {
+        const float min_force = math::clamp(sanitize(hw.ffb_min_force), 0.0f, 0.35f);
+        comp_norm = apply_smooth_min_force_boost(shaped_norm, min_force);
+    }
+
+    // 8. Per-car / hardware lock-to-lock soft-lock wall (quadratic spring + inward velocity damping).
     const float hw_half_range = std::max(45.0f, sanitize(hw.wheel_range_deg) * 0.5f);
-    const float car_lock = std::max(15.0f, sanitize(cfg.steering.max_wheel_angle_deg));
+    const float hw_lock_half = (sanitize(hw.wheel_lock_deg) >= 180.0f)
+                                   ? (0.5f * sanitize(hw.wheel_lock_deg))
+                                   : sanitize(cfg.steering.max_wheel_angle_deg);
+    const float car_lock = std::max(15.0f, hw_lock_half);
     const float lock_deg = std::min(car_lock, hw_half_range);
     const float margin_deg = std::min(kSoftLockMarginDeg, 0.5f * lock_deg);
     const float wall_start_deg = lock_deg - margin_deg;
@@ -220,10 +253,28 @@ input::FfbCommand FfbProcessor::evaluate_160hz(const sim::SatTelemetry& sat,
         soft_lock_torque = -sign_angle * math::clamp(spring + damp, 0.0f, 1.0f);
     }
 
-    const float final_torque = math::clamp(comp_norm + soft_lock_torque, -1.0f, 1.0f);
+    // 8b. Active 160 Hz steering-column velocity damping + iRacing-style runaway protection
+    // (zero game-loop lag; prevents high-speed/coasting oscillation).
+    const float hw_damp = math::clamp(sanitize(hw.ffb_damping), 0.0f, 1.0f);
+    const float active_damp_torque =
+        -hw_damp * 0.45f * math::clamp(steer_vel_deg_s / 240.0f, -1.0f, 1.0f);
 
-    // 9. Speed-scaled damper gain (higher dry-scrub resistance < 2 m/s, settles > 5 m/s).
-    const float base_damper = math::clamp(sanitize(cfg.ffb.damper_gain), 0.0f, 1.0f);
+    // Runaway protection: if wheel whips > 360 deg/s, fade out aligning torque so it can never self-excite.
+    const float abs_vel = std::abs(steer_vel_deg_s);
+    const float runaway_scale = 1.0f - math::clamp((abs_vel - 360.0f) / 360.0f, 0.0f, 1.0f);
+
+    // 8c. Post-LPF tactile curb & crash kick (gentle gain + soft clamp so kerbs/crashes feel
+    // punchy without high-speed road-seam chatter).
+    const float tactile_scale = math::clamp(master_gain, 0.25f, 1.00f) * 0.30f;
+    const float tactile_kick = math::clamp(curb_jolt, -1.0f, 1.0f) * tactile_scale;
+
+    const float final_torque = math::clamp(
+        comp_norm * runaway_scale + tactile_kick + active_damp_torque + soft_lock_torque,
+        -1.0f,
+        1.0f);
+
+    // 9. Speed-scaled hardware damper gain (higher dry-scrub resistance < 2 m/s, settles > 5 m/s).
+    const float base_damper = std::max(math::clamp(sanitize(cfg.ffb.damper_gain), 0.0f, 1.0f), hw_damp);
     const float dry_scrub_damper =
         math::clamp(std::max(base_damper * 2.5f, base_damper + 0.20f), 0.0f, 1.0f);
     const float speed_t = math::clamp((speed_mps - 2.0f) / 3.0f, 0.0f, 1.0f);

@@ -1,0 +1,68 @@
+# '85 Ubermacht Sentinel (sentinelclassic2) — High-Rev FE NA I4 RWD (BMW E30 M3 Sport Evo inspired).
+# Inherits from configs/classes/sports_modern.toml and auto-loads on model hash 0x4956E53AFB9AE09A.
+
+[meta]
+model_hash = 0xFB9AE09A
+name = "'85 Ubermacht Sentinel (E30 M3)"
+class = "sports_modern"
+
+[chassis]
+mass_kg = 1200.0
+wheelbase_m = 2.562
+track_front_m = 1.412
+track_rear_m = 1.424
+cg_height_m = 0.46
+front_weight_bias = 0.52
+aero_cd_a = 0.66
+aero_cl_a_front = 0.08
+aero_cl_a_rear = 0.14
+
+[tires]
+model = "pacejka"
+radius_front_m = 0.310
+radius_rear_m = 0.310
+mu_peak = 1.12
+mu_slide = 0.90
+cornering_stiffness_front_n_rad = 78000.0
+cornering_stiffness_rear_n_rad = 88000.0
+long_stiffness_n = 112000.0
+relaxation_length_m = 0.33
+load_sensitivity = 0.08
+pacejka_b = 8.6
+pacejka_c = 1.46
+pacejka_e = -0.20
+
+[drivetrain]
+layout = "rwd"
+diff_type = "lsd"
+idle_rpm = 950.0
+redline_rpm = 7800.0
+max_rpm = 8050.0
+engine_inertia_kgm2 = 0.15
+final_drive = 4.10
+lsd_preload_nm = 50.0
+lsd_power_lock = 0.55
+lsd_coast_lock = 0.25
+gear_ratios = [3.72, 2.40, 1.77, 1.26, 1.00]
+shift_time_s = 0.10
+torque_curve_nm = [
+  [1500, 145],
+  [3500, 200],
+  [5000, 240],
+  [7000, 232],
+  [7800, 210]
+]
+
+[brakes]
+max_torque_nm = 3900.0
+bias_front = 0.62
+abs_enabled = true
+
+[steering]
+max_wheel_angle_deg = 270.0
+max_road_wheel_deg = 45.0
+steer_ratio = 14.5
+
+[ffb]
+gain = 0.90
+lpf_cutoff_hz = 52.0

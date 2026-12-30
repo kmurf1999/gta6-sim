@@ -1,0 +1,68 @@
+# Progen Emerus (emerus) — Mid-Engine 4.0L Twin-Turbo V8 RWD (McLaren Senna inspired).
+# Inherits from configs/classes/gt3.toml and auto-loads on model hash 0x9132B1FA6B156C7C.
+
+[meta]
+model_hash = 0x6B156C7C
+name = "Progen Emerus (MR TT-V8 RWD)"
+class = "gt3"
+
+[chassis]
+mass_kg = 1310.0
+wheelbase_m = 2.670
+track_front_m = 1.654
+track_rear_m = 1.618
+cg_height_m = 0.37
+front_weight_bias = 0.43
+aero_cd_a = 1.02
+aero_cl_a_front = 0.92
+aero_cl_a_rear = 1.68
+
+[tires]
+model = "pacejka"
+radius_front_m = 0.335
+radius_rear_m = 0.350
+mu_peak = 1.44
+mu_slide = 1.16
+cornering_stiffness_front_n_rad = 104000.0
+cornering_stiffness_rear_n_rad = 166000.0
+long_stiffness_n = 205000.0
+relaxation_length_m = 0.26
+load_sensitivity = 0.08
+pacejka_b = 9.6
+pacejka_c = 1.56
+pacejka_e = -0.35
+
+[drivetrain]
+layout = "rwd"
+diff_type = "lsd"
+idle_rpm = 1000.0
+redline_rpm = 8500.0
+max_rpm = 8750.0
+engine_inertia_kgm2 = 0.14
+final_drive = 3.31
+lsd_preload_nm = 85.0
+lsd_power_lock = 0.62
+lsd_coast_lock = 0.35
+gear_ratios = [3.98, 2.61, 1.90, 1.48, 1.16, 0.91, 0.69]
+shift_time_s = 0.032
+torque_curve_nm = [
+  [1500, 390],
+  [3500, 660],
+  [5500, 800],
+  [7200, 760],
+  [8500, 660]
+]
+
+[brakes]
+max_torque_nm = 6400.0
+bias_front = 0.59
+abs_enabled = true
+
+[steering]
+max_wheel_angle_deg = 270.0
+max_road_wheel_deg = 45.0
+steer_ratio = 12.8
+
+[ffb]
+gain = 0.95
+lpf_cutoff_hz = 58.0

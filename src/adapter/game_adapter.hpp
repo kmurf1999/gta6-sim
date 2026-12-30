@@ -91,6 +91,7 @@ struct VehicleSnapshot {
 
     float speed_mps = 0.0f;
     float engine_rpm = 0.0f;
+    float engine_redline_rpm = 0.0f;
     std::int32_t current_gear = 0;
 
     float throttle_in = 0.0f;
@@ -101,6 +102,16 @@ struct VehicleSnapshot {
 
     float abs_active = 0.0f;
     float tcs_active = 0.0f;
+    float impact_jolt = 0.0f; // [-1, +1] frame-rate-independent kerb + crash directional shock
+
+    // Optional live physics-substep tire telemetry populated in Mode 3 (TireForceReplace).
+    bool has_live_tire_sat = false;
+    float live_mz_left_nm = 0.0f;
+    float live_mz_right_nm = 0.0f;
+    float live_front_util = 0.0f;
+    float live_rear_util = 0.0f;
+    float live_front_slip_rad = 0.0f;
+    float live_rear_slip_rad = 0.0f;
 
     std::uint8_t wheel_count = 0;
     std::array<WheelContactSnapshot, kMaxWheels> wheels{};

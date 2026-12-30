@@ -7,4 +7,4 @@ graphify-out/
 *.asi
 *.dll
 *.exe
-third_party/vise/include/*.h*
+third_party/vise/include/

@@ -51,34 +51,56 @@ TireOutput PacejkaTireModel::evaluate(const config::TiresConfig& tire_cfg,
                           ? std::max(cx_eff / denom, 0.5f)
                           : std::max(tire_cfg.pacejka_b, 1.0f);
 
-    const float sx = b_x * kappa;
-    const float sy = b_y * tan_alpha;
-    const float s_mag = std::hypot(sx, sy);
-
-    float fx_dyn = 0.0f;
-    float fy_dyn = 0.0f;
-    float arg_norm = 0.0f;
-
-    if (s_mag > 1e-6f) {
-        const float phi = s_mag - e_shape * (s_mag - std::atan(s_mag));
+    auto eval_1d_mag = [&](float s) noexcept -> float {
+        if (s <= 1e-6f) {
+            return 0.0f;
+        }
+        const float phi = s - e_shape * (s - std::atan(s));
         const float arg = c_shape * std::atan(phi);
         constexpr float kHalfPi = 0.5f * math::kPi;
-        arg_norm = std::clamp(arg / kHalfPi, 0.0f, 1.0f);
-
-        float f_mag = 0.0f;
         if (arg <= kHalfPi) {
-            f_mag = f_peak * std::sin(arg);
-        } else {
-            // Smooth C1 rolloff from f_peak down to f_slide (zero slope at arg == pi/2).
-            const float span = std::max(0.6f * (c_shape - 1.0f) * kHalfPi, 0.15f);
-            const float u = std::clamp((arg - kHalfPi) / span, 0.0f, 1.0f);
-            const float smooth = u * u * (3.0f - 2.0f * u);
-            f_mag = math::lerp(f_peak, std::min(f_peak, f_slide), smooth);
+            return f_peak * std::sin(arg);
         }
+        // Smooth C1 rolloff from f_peak down to f_slide (zero slope at arg == pi/2).
+        const float span = std::max(0.6f * (c_shape - 1.0f) * kHalfPi, 0.15f);
+        const float u = std::clamp((arg - kHalfPi) / span, 0.0f, 1.0f);
+        const float smooth = u * u * (3.0f - 2.0f * u);
+        return math::lerp(f_peak, std::min(f_peak, f_slide), smooth);
+    };
 
-        const float inv = f_mag / s_mag;
-        fx_dyn = sx * inv;
-        fy_dyn = -sy * inv;
+    const float abs_kappa = std::abs(kappa);
+    const float abs_tan_a = std::abs(tan_alpha);
+    const float sx = b_x * abs_kappa;
+    const float sy = b_y * abs_tan_a;
+
+    // Pure longitudinal and lateral Pacejka magnitudes.
+    const float fx0 = eval_1d_mag(sx);
+    const float fy0 = eval_1d_mag(sy);
+
+    // Pacejka MF 6.1 cosine hill weighting for progressive, catchable combined-slip oversteer:
+    // preserves realistic ~34% residual lateral grip during heavy wheelspin instead of collapsing
+    // to ~2% black ice like an unweighted isotropic (b_x*kappa, b_y*tan_alpha) ratio.
+    const float g_yk = std::max(0.34f, std::cos(1.05f * std::atan(5.0f * abs_kappa)));
+    const float g_xa = std::max(0.34f, std::cos(1.05f * std::atan(5.5f * abs_tan_a)));
+
+    float fx_dyn = ((kappa >= 0.0f) ? 1.0f : -1.0f) * fx0 * g_xa;
+    float fy_dyn = ((tan_alpha >= 0.0f) ? -1.0f : 1.0f) * fy0 * g_yk;
+
+    // Enforce exact combined-slip friction circle cap smoothly between f_peak and f_slide.
+    const float s_mag = std::hypot(sx, sy);
+    float arg_norm = 0.0f;
+    if (s_mag > 1e-6f) {
+        const float phi_c = s_mag - e_shape * (s_mag - std::atan(s_mag));
+        const float arg_c = c_shape * std::atan(phi_c);
+        constexpr float kHalfPi = 0.5f * math::kPi;
+        arg_norm = std::clamp(arg_c / kHalfPi, 0.0f, 1.0f);
+        const float f_cap = (arg_c <= kHalfPi) ? f_peak : eval_1d_mag(s_mag);
+        const float f_comb = std::hypot(fx_dyn, fy_dyn);
+        if (f_comb > f_cap && f_comb > 1e-6f) {
+            const float sc = f_cap / f_comb;
+            fx_dyn *= sc;
+            fy_dyn *= sc;
+        }
     }
 
     // Pneumatic trail decays toward zero before peak Fy (arg_norm == 0.92).

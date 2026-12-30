@@ -24,13 +24,19 @@ namespace {
     return std::copysign(math::clamp(scaled, 0.0f, 1.0f), x);
 }
 
-[[nodiscard]] inline float apply_unipolar_deadzone(float raw, float deadzone) noexcept {
+[[nodiscard]] inline float apply_unipolar_range(float raw,
+                                                float deadzone,
+                                                float max_cutoff) noexcept {
     const float dz = math::clamp(sanitize(deadzone), 0.0f, 0.9f);
+    const float hi = math::clamp(sanitize(max_cutoff), dz + 0.05f, 1.0f);
     const float x = math::clamp(sanitize(raw), 0.0f, 1.0f);
     if (x <= dz) {
         return 0.0f;
     }
-    return math::clamp((x - dz) / std::max(1.0f - dz, 1e-4f), 0.0f, 1.0f);
+    if (x >= hi) {
+        return 1.0f;
+    }
+    return math::clamp((x - dz) / std::max(hi - dz, 1e-4f), 0.0f, 1.0f);
 }
 
 bool debounce_edge(bool pressed,
@@ -158,13 +164,22 @@ WheelInputSnapshot G920Conditioner::condition(const RawWheelAxes& raw,
     prev_steer_angle_deg_ = steer_angle_deg;
     prev_timestamp_us_ = raw.timestamp_us;
 
-    const float throttle_norm = apply_unipolar_deadzone(raw.throttle_raw, hw.throttle_deadzone);
-    const float brake_dz = apply_unipolar_deadzone(raw.brake_raw, hw.brake_deadzone);
-    const float brake_norm =
-        (hw.brake_rubber_curve.count >= 2U)
-            ? math::clamp(sanitize(hw.brake_rubber_curve.eval(brake_dz)), 0.0f, 1.0f)
-            : brake_dz;
-    const float clutch_norm = apply_unipolar_deadzone(raw.clutch_raw, hw.clutch_deadzone);
+    const float throttle_norm =
+        apply_unipolar_range(raw.throttle_raw, hw.throttle_deadzone, hw.throttle_max_cutoff);
+    const float brake_ranged =
+        apply_unipolar_range(raw.brake_raw, hw.brake_deadzone, hw.brake_max_cutoff);
+    float brake_norm = brake_ranged;
+    const float bff = sanitize(hw.brake_force_factor);
+    if (bff >= 0.5f) {
+        // iRacing Brake Force Factor (gamma): 1.0 = linear, ~1.8 = progressive G923 rubber pedal.
+        brake_norm = (brake_ranged <= 0.0f)
+                         ? 0.0f
+                         : math::clamp(std::pow(brake_ranged, math::clamp(bff, 0.5f, 4.0f)), 0.0f, 1.0f);
+    } else if (hw.brake_rubber_curve.count >= 2U) {
+        brake_norm = math::clamp(sanitize(hw.brake_rubber_curve.eval(brake_ranged)), 0.0f, 1.0f);
+    }
+    const float clutch_norm =
+        apply_unipolar_range(raw.clutch_raw, hw.clutch_deadzone, hw.clutch_max_cutoff);
 
     const ShiftEvents shifts = process_paddles(raw.buttons_mask, raw.timestamp_us);
     if (out_shifts != nullptr) {

@@ -27,6 +27,8 @@ struct SatTelemetry {
     float rack_torque_nm = 0.0f;
     float front_friction_util = 0.0f;
     float front_slip_angle_peak_rad = 0.0f;
+    float rear_friction_util = 0.0f;
+    float rear_slip_angle_peak_rad = 0.0f;
     float speed_mps = 0.0f;
     float curb_jolt = 0.0f;
     float steered_omega_rad_s = 0.0f;

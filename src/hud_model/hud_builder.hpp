@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "adapter/game_adapter.hpp"
 #include "ffb_core/ffb_processor.hpp"
 #include "input/input_backend.hpp"
@@ -27,6 +29,11 @@ struct HudInput {
     float redline_rpm = 7500.0f;
     float max_rpm = 7800.0f;
     float max_wheel_angle_deg = 450.0f;
+
+    // Optional clean racing-HUD badges (all default-initialized for full compatibility).
+    float brake_bias_front = 0.60f;
+    std::int8_t tc_level = 0;
+    const char* surface_label = nullptr; // e.g. "WET", "DIRT", "GRASS", "KERB" (nullptr = dry asphalt)
 };
 
 class HudBuilder {
