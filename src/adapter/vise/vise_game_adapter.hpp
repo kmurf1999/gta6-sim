@@ -270,6 +270,7 @@ private:
     bool cached_vehicle_excluded_ = false;
     bool auto_car_fpv_ = true;
     std::uint32_t excluded_cam_guard_ticks_ = 0U;
+    std::uint32_t on_foot_cam_guard_ticks_ = 0U;
     bool has_prev_kinematics_ = false;
     math::Vec3 prev_vel_world_{};
     math::Vec3 prev_v_local_{};

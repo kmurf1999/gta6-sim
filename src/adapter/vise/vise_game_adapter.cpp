@@ -2161,6 +2161,7 @@ void ViseGameAdapter::begin_tick(double dt_s,
                 (void)inv_exit.invoke_void(
                     ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
             }
+            on_foot_cam_guard_ticks_ = 90U;
         }
         last_model_hash64_ = 0ULL;
         last_vehicle_class_ = 0U;
@@ -2215,10 +2216,25 @@ void ViseGameAdapter::begin_tick(double dt_s,
         }
     }
 
-    // 0-native instant on-foot / vehicle-exit path.
+    // 0-native instant on-foot / vehicle-exit path (with brief post-exit 3rd-person guard so slow
+    // car-exit animations never leave the player stuck in first person).
     if (ecs_probe_ok && probed_veh_ptr == 0U) {
         if (last_veh_handle_lo_ != 0ULL || linked_veh_ptr_ != 0U || cached_is_driver_) {
             teardown_on_exit();
+        }
+        if (on_foot_cam_guard_ticks_ > 0U && auto_car_fpv_ && natives_supported_) {
+            --on_foot_cam_guard_ticks_;
+            if ((on_foot_cam_guard_ticks_ % 10U) == 0U) {
+                const ::vise::game::NativeInvoker inv_cam(host);
+                if (inv_cam.ready() &&
+                    inv_cam.call<bool>(::vise::natives::CAMERA::IS_FIRST_PERSON_CAMERA_ACTIVE,
+                                       false,
+                                       false,
+                                       false)) {
+                    (void)inv_cam.invoke_void(
+                        ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
+                }
+            }
         }
         cached_snap_.tick_id = tick_counter_;
         cached_snap_.sim_time_s = sim_time_accum_s_;
@@ -2450,6 +2466,7 @@ void ViseGameAdapter::begin_tick(double dt_s,
                 if (auto_car_fpv_) {
                     (void)inv.invoke_void(
                         ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, true);
+                    on_foot_cam_guard_ticks_ = 0U;
                 }
                 disarmed_veh_lo_ = vh.lo;
             }
