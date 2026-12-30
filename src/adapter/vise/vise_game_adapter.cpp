@@ -3049,15 +3049,49 @@ bool ViseGameAdapter::request_spawn_vehicle(std::uint64_t model_hash64,
     const bool is_aircraft =
         inv.call<bool>(::vise::natives::VEHICLE::IS_THIS_MODEL_A_PLANE, model_hash64) ||
         inv.call<bool>(::vise::natives::VEHICLE::IS_THIS_MODEL_A_HELI, model_hash64);
-    const float offset_m = is_aircraft ? 15.0f : (in_veh ? 5.6f : 4.2f);
-    const ::vise::Vec3 spawn_pos{
-        base_pos.x - std::sin(heading_rad) * offset_m,
-        base_pos.y + std::cos(heading_rad) * offset_m,
-        base_pos.z + 0.35f,
-    };
+    float spawn_heading = heading_rad;
+    ::vise::Vec3 spawn_pos{};
+    if (is_aircraft) {
+        // Prefer the nearest open road node (aligned down the road!) so jets have a clean takeoff strip.
+        const ::vise::Vec3 probe{
+            base_pos.x - std::sin(heading_rad) * 18.0f,
+            base_pos.y + std::cos(heading_rad) * 18.0f,
+            base_pos.z,
+        };
+        const auto node = ::vise::game::Pathfind(inv).closest_vehicle_node(probe, 1);
+        if (node.has_value() && std::isfinite(node->pos.x) && std::isfinite(node->pos.y) &&
+            std::isfinite(node->pos.z)) {
+            spawn_pos = {node->pos.x, node->pos.y, node->pos.z + 0.5f};
+            if (std::isfinite(node->heading_rad)) {
+                spawn_heading = node->heading_rad;
+            }
+            char nmsg[160]{};
+            std::snprintf(nmsg,
+                          sizeof(nmsg),
+                          "Aircraft spawn snapped to road node (%.1f, %.1f, %.1f) hdg=%.2f",
+                          spawn_pos.x,
+                          spawn_pos.y,
+                          spawn_pos.z,
+                          spawn_heading);
+            log(LogLevel::Info, nmsg);
+        } else {
+            spawn_pos = {
+                base_pos.x - std::sin(heading_rad) * 15.0f,
+                base_pos.y + std::cos(heading_rad) * 15.0f,
+                base_pos.z + 0.5f,
+            };
+        }
+    } else {
+        const float offset_m = in_veh ? 5.6f : 4.2f;
+        spawn_pos = {
+            base_pos.x - std::sin(heading_rad) * offset_m,
+            base_pos.y + std::cos(heading_rad) * offset_m,
+            base_pos.z + 0.35f,
+        };
+    }
 
     const auto req_opt =
-        ::vise::spawn::create_vehicle_tracked(host, model_hash64, spawn_pos, heading_rad);
+        ::vise::spawn::create_vehicle_tracked(host, model_hash64, spawn_pos, spawn_heading);
     if (!req_opt.has_value() || *req_opt == 0U) {
         log(LogLevel::Warn, "VISE tracked vehicle spawn request was refused.");
         return false;
