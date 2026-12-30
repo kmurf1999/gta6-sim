@@ -2084,6 +2084,9 @@ void ViseGameAdapter::shutdown() noexcept {
     restock_active_ = false;
     restock_step_ = 0U;
     restock_wait_ticks_ = 0U;
+    sniper_jet_active_ = false;
+    sniper_jet_phase_ = 0U;
+    sniper_jet_ticks_ = 0U;
     caps_ = AdapterCaps::None;
     max_mode_ = PhysicsMode::ShadowTelemetry;
     pe_verified_ = false;
@@ -2140,6 +2143,9 @@ void ViseGameAdapter::begin_tick(double dt_s,
     }
     if (restock_active_) {
         poll_pending_restock();
+    }
+    if (sniper_jet_active_) {
+        poll_pending_sniper_jet();
     }
 
     auto teardown_on_exit = [&]() noexcept {
@@ -3038,7 +3044,10 @@ bool ViseGameAdapter::request_spawn_vehicle(std::uint64_t model_hash64,
     const float heading_rad = std::isfinite(raw_heading) ? raw_heading : 0.0f;
 
     // Place cleanly ahead of the current vehicle/ped so colliders never overlap on spawn.
-    const float offset_m = in_veh ? 5.6f : 4.2f;
+    const bool is_aircraft =
+        inv.call<bool>(::vise::natives::VEHICLE::IS_THIS_MODEL_A_PLANE, model_hash64) ||
+        inv.call<bool>(::vise::natives::VEHICLE::IS_THIS_MODEL_A_HELI, model_hash64);
+    const float offset_m = is_aircraft ? 15.0f : (in_veh ? 5.6f : 4.2f);
     const ::vise::Vec3 spawn_pos{
         base_pos.x - std::sin(heading_rad) * offset_m,
         base_pos.y + std::cos(heading_rad) * offset_m,
@@ -3868,6 +3877,143 @@ void ViseGameAdapter::poll_pending_restock() noexcept {
     log(LogLevel::Info, summary);
     update_toast_banner("Restocked: 25 Frags, 25 Stickies, 25 Zombix!");
     restock_active_ = false;
+}
+
+bool ViseGameAdapter::request_sniper_parachute_jet() noexcept {
+    if (!initialized_.load(std::memory_order_acquire) || !natives_supported_) {
+        return false;
+    }
+    sniper_jet_active_ = true;
+    sniper_jet_phase_ = 0U;
+    sniper_jet_ticks_ = 0U;
+    log(LogLevel::Info,
+        "Queued one-time Silenced Sniper (SMS-01) + Parachute + P-996 LAZER Fighter Jet.");
+    return true;
+}
+
+void ViseGameAdapter::poll_pending_sniper_jet() noexcept {
+    if (!sniper_jet_active_) {
+        return;
+    }
+    const vise_host_api_v1* host_raw = as_host_api(api_);
+    if (host_raw == nullptr) {
+        sniper_jet_active_ = false;
+        return;
+    }
+    const ::vise::Host host(host_raw);
+    const ::vise::game::NativeInvoker inv(host);
+    if (!inv.ready()) {
+        return;
+    }
+    const auto ped = ::vise::game::Player::local(inv).ped();
+    if (!ped.valid() || !ped.exists()) {
+        return;
+    }
+    const ::vise::NativeHandle ped_h = ped.handle();
+    const ::vise::game::Weapon weap(inv);
+
+    constexpr std::uint32_t kSniperHash = 0xC4E9D4EDU;          // Shrewsbury SMS-01
+    constexpr std::uint32_t kSniperSuppressorHash = 0x5CAB5062U; // weaponmod_sniper_hunter_muzzle_suppressor_01
+    constexpr std::uint32_t kSniperExtMagHash = 0x76E95185U;     // weaponmod_sniper_hunter_mag_extended_01
+    constexpr std::uint32_t kAmmoSniperHash = 0x4C98087BU;       // ammo_sniper
+    constexpr std::uint32_t kParachuteHash = 0x02874CE7U;        // tool_parachute_backpack
+    constexpr std::uint64_t kLazerJetHash64 = 0x6C0088BE0B1440A1ULL; // Hauners P-996 LAZER
+
+    ++sniper_jet_ticks_;
+
+    // Phase 0: Give Shrewsbury SMS-01 tactical sniper + spawn P-996 LAZER jet ahead.
+    if (sniper_jet_phase_ == 0U) {
+        const auto give_sniper = ::vise::spawn::give_item_to_ped(host, ped_h, kSniperHash, 1, 2);
+        const bool jet_queued = request_spawn_vehicle(kLazerJetHash64, "P-996 LAZER Fighter Jet");
+        char msg[160]{};
+        std::snprintf(msg,
+                      sizeof(msg),
+                      "Sniper+Jet [1/3] give SMS-01 (0x%08X) -> ok=%d, jet_queued=%d",
+                      static_cast<unsigned>(kSniperHash),
+                      (give_sniper.has_value() && *give_sniper) ? 1 : 0,
+                      jet_queued ? 1 : 0);
+        log(LogLevel::Info, msg);
+        sniper_jet_phase_ = 1U;
+        sniper_jet_ticks_ = 0U;
+        return;
+    }
+
+    // Phase 1: Wait for SMS-01 to land, give Parachute + sniper ammo + equip sniper.
+    if (sniper_jet_phase_ == 1U) {
+        const bool landed = weap.ped_has(ped_h, kSniperHash);
+        if ((!landed || sniper_jet_ticks_ < 6U) && sniper_jet_ticks_ < 24U) {
+            return;
+        }
+        const auto give_chute = ::vise::spawn::give_item_to_ped(host, ped_h, kParachuteHash, 1, 3);
+        const auto give_sup =
+            ::vise::spawn::give_item_to_ped(host, ped_h, kSniperSuppressorHash, 1, 2);
+        const std::uint32_t resolved_ammo = inv.call<std::uint32_t>(
+            ::vise::natives::WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON, ped_h, kSniperHash);
+        const std::uint32_t ammo_hash = (resolved_ammo != 0U) ? resolved_ammo : kAmmoSniperHash;
+        (void)inv.invoke_void(::vise::natives::WEAPON::SET_PED_AMMO_BY_TYPE,
+                              ped_h,
+                              ammo_hash,
+                              static_cast<std::int32_t>(250),
+                              static_cast<std::uint32_t>(0U));
+        (void)weap.equip(ped_h, kSniperHash, true, 0, false, false, 4);
+        char msg[192]{};
+        std::snprintf(msg,
+                      sizeof(msg),
+                      "Sniper+Jet [2/3] parachute(0x%08X)=%d sup_give=%d ammo=0x%08X equipping SMS-01",
+                      static_cast<unsigned>(kParachuteHash),
+                      (give_chute.has_value() && *give_chute) ? 1 : 0,
+                      (give_sup.has_value() && *give_sup) ? 1 : 0,
+                      static_cast<unsigned>(ammo_hash));
+        log(LogLevel::Info, msg);
+        sniper_jet_phase_ = 2U;
+        sniper_jet_ticks_ = 0U;
+        return;
+    }
+
+    // Phase 2: Mount suppressor + extended mag onto live SMS-01 CWeaponObject and verify.
+    if (sniper_jet_phase_ == 2U) {
+        if (sniper_jet_ticks_ < 12U) {
+            return;
+        }
+        auto wobj = inv.call<::vise::NativeHandle>(
+            ::vise::natives::WEAPON::GET_WEAPON_OBJECT_FROM_PED, ped_h);
+        if (!wobj.valid()) {
+            wobj = inv.call<::vise::NativeHandle>(
+                ::vise::natives::WEAPON::GET_CURRENT_PED_WEAPON_ENTITY_INDEX,
+                ped_h,
+                static_cast<std::int32_t>(0));
+        }
+        if (!wobj.valid() && sniper_jet_ticks_ < 36U) {
+            return;
+        }
+        bool added = false;
+        bool sup_mounted = false;
+        if (wobj.valid()) {
+            ScrComponentHashArray arr{};
+            arr.count = 2U;
+            arr.stride = 8U;
+            arr.items[0] = static_cast<std::uint64_t>(kSniperSuppressorHash);
+            arr.items[1] = static_cast<std::uint64_t>(kSniperExtMagHash);
+            added = inv.call<bool>(
+                ::vise::natives::WEAPON::_ADD_WEAPON_OBJECT_COMPONENTS, wobj, &arr);
+            sup_mounted = inv.call<bool>(
+                ::vise::natives::WEAPON::_IS_WEAPON_MOD_ON_WEAPON_OBJECT,
+                wobj,
+                kSniperSuppressorHash);
+            (void)weap.refill_current_ammo(ped_h);
+        }
+        char msg[192]{};
+        std::snprintf(msg,
+                      sizeof(msg),
+                      "Sniper+Jet [3/3] SMS-01 suppressor 0x%08X -> wobj=%d added=%d mounted=%d",
+                      static_cast<unsigned>(kSniperSuppressorHash),
+                      wobj.valid() ? 1 : 0,
+                      added ? 1 : 0,
+                      sup_mounted ? 1 : 0);
+        log((added || sup_mounted) ? LogLevel::Info : LogLevel::Warn, msg);
+        update_toast_banner("Granted: Silenced SMS-01 Sniper, Parachute & P-996 LAZER!");
+        sniper_jet_active_ = false;
+    }
 }
 
 bool ViseGameAdapter::is_model_in_cdimage(std::uint64_t model_hash64) const noexcept {

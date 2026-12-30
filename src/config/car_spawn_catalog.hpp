@@ -39,12 +39,13 @@ static_assert(static_cast<std::size_t>(SpawnCategory::Count) == std::size(kSpawn
 // Every entry has a matching tuned TOML profile at configs/cars/0x<16-hex-lowercase>.toml
 // and a 64-bit model hash verified against the 1.0.2.1 vehicle catalog.
 inline constexpr SpawnCarDef kSpawnCarCatalog[] = {
-    // Category 0 — SUPER (5 cars, inheriting gt3)
+    // Category 0 — SUPER (5 stock cars + conditional add-ons, inheriting gt3)
     {0xF061C09618DF81F2ULL, "comet7", "Pfister Comet S2 GT3 RS", "RR Flat-6 RWD", SpawnCategory::Super},
     {0x9132B1FA6B156C7CULL, "emerus", "Progen Emerus", "MR TT-V8 RWD", SpawnCategory::Super},
     {0xFC18EF4CCE88602DULL, "italirsx", "Grotti Itali RSX", "MR Hybrid V8 AWD", SpawnCategory::Super},
     {0xC5DFEB180225A12AULL, "tempesta", "Pegassi Tempesta", "MR NA V10 AWD", SpawnCategory::Super},
     {0x98616824B640027AULL, "thrax", "Truffade Thrax", "MR W16 AWD", SpawnCategory::Super},
+    {0x4148BF1BE9A38AE3ULL, "r8", "Audi R8 V10 Performance", "MR NA V10 AWD [Add-On]", SpawnCategory::Super, true},
 
     // Category 1 — SPORTS (6 stock cars + conditional add-ons, inheriting sports_modern)
     {0xEAAF21F38026627DULL, "coquette", "Invetero Coquette", "FE 6.2L V8 RWD", SpawnCategory::Sports},
@@ -126,8 +127,9 @@ static_assert(kSpawnCarCount <= 64U, "installed_addon_mask supports up to 64 cat
     return nullptr;
 }
 
-static_assert(kSpawnCarCount == 27U, "Expected 26 stock + 1 conditional add-on spawn cars");
-static_assert(count_cars_in_category(SpawnCategory::Super, 0ULL) == 5U, "Super count mismatch");
+static_assert(kSpawnCarCount == 28U, "Expected 26 stock + 2 conditional add-on spawn cars");
+static_assert(count_cars_in_category(SpawnCategory::Super, 0ULL) == 5U, "Super stock count mismatch");
+static_assert(count_cars_in_category(SpawnCategory::Super, ~0ULL) == 6U, "Super + add-on count mismatch");
 static_assert(count_cars_in_category(SpawnCategory::Sports, 0ULL) == 6U, "Sports stock count mismatch");
 static_assert(count_cars_in_category(SpawnCategory::Sports, ~0ULL) == 7U, "Sports + add-on count mismatch");
 static_assert(count_cars_in_category(SpawnCategory::Muscle, 0ULL) == 5U, "Muscle count mismatch");
