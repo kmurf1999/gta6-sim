@@ -150,6 +150,7 @@ public:
     bool request_stealth_loadout() noexcept;
     bool request_restock_bombs_zombix() noexcept;
     bool request_sniper_parachute_jet() noexcept;
+    bool request_airport_jet() noexcept;
     [[nodiscard]] bool is_model_in_cdimage(std::uint64_t model_hash64) const noexcept;
     void set_auto_car_fpv(bool enabled) noexcept { auto_car_fpv_ = enabled; }
     bool toggle_camera_view_mode(bool& out_now_fpv) noexcept;
@@ -219,6 +220,7 @@ private:
     void poll_pending_loadout() noexcept;
     void poll_pending_restock() noexcept;
     void poll_pending_sniper_jet() noexcept;
+    void poll_pending_airport_jet() noexcept;
 
     const void* api_ = nullptr;
     std::uintptr_t module_base_ = 0;
@@ -323,6 +325,12 @@ private:
     bool sniper_jet_active_ = false;
     std::uint8_t sniper_jet_phase_ = 0U;
     std::uint32_t sniper_jet_ticks_ = 0U;
+
+    // One-shot VCIA airport runway teleport + P-996 LAZER jet spawn state machine.
+    bool airport_tp_active_ = false;
+    std::uint8_t airport_tp_phase_ = 0U;
+    std::uint32_t airport_tp_ticks_ = 0U;
+    float airport_tp_ground_z_ = 9.5f;
 
     struct ToastBannerState {
         char text[96]{};

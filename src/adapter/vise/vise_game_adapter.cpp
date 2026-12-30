@@ -2087,6 +2087,9 @@ void ViseGameAdapter::shutdown() noexcept {
     sniper_jet_active_ = false;
     sniper_jet_phase_ = 0U;
     sniper_jet_ticks_ = 0U;
+    airport_tp_active_ = false;
+    airport_tp_phase_ = 0U;
+    airport_tp_ticks_ = 0U;
     caps_ = AdapterCaps::None;
     max_mode_ = PhysicsMode::ShadowTelemetry;
     pe_verified_ = false;
@@ -2146,6 +2149,9 @@ void ViseGameAdapter::begin_tick(double dt_s,
     }
     if (sniper_jet_active_) {
         poll_pending_sniper_jet();
+    }
+    if (airport_tp_active_) {
+        poll_pending_airport_jet();
     }
 
     auto teardown_on_exit = [&]() noexcept {
@@ -4049,6 +4055,106 @@ void ViseGameAdapter::poll_pending_sniper_jet() noexcept {
         log((added || sup_mounted) ? LogLevel::Info : LogLevel::Warn, msg);
         update_toast_banner("Granted: Silenced SMS-01 Sniper, Parachute & P-996 LAZER!");
         sniper_jet_active_ = false;
+    }
+}
+
+bool ViseGameAdapter::request_airport_jet() noexcept {
+    if (!initialized_.load(std::memory_order_acquire) || !natives_supported_) {
+        return false;
+    }
+    airport_tp_active_ = true;
+    airport_tp_phase_ = 0U;
+    airport_tp_ticks_ = 0U;
+    airport_tp_ground_z_ = 9.5f;
+    log(LogLevel::Info, "Queued VCIA Airport Runway teleport + P-996 LAZER jet spawn.");
+    return true;
+}
+
+void ViseGameAdapter::poll_pending_airport_jet() noexcept {
+    if (!airport_tp_active_) {
+        return;
+    }
+    const vise_host_api_v1* host_raw = as_host_api(api_);
+    if (host_raw == nullptr) {
+        airport_tp_active_ = false;
+        return;
+    }
+    const ::vise::Host host(host_raw);
+    const ::vise::game::NativeInvoker inv(host);
+    if (!inv.ready()) {
+        return;
+    }
+    const auto player = ::vise::game::Player::local(inv);
+    const auto ped = player.ped();
+    if (!ped.valid() || !ped.exists()) {
+        return;
+    }
+
+    // Verified GTA VI 1.0.2.1 Vice City International Airport (VCIA) east-west main runway.
+    constexpr float kRunwayX = -2453.1f;
+    constexpr float kRunwayY = -738.3f;
+    constexpr float kRunwayHeadingRad = 1.5707963f; // Facing West straight down the main strip
+    constexpr std::uint64_t kLazerJetHash64 = 0x6C0088BE0B1440A1ULL;
+
+    const ::vise::game::Streaming streaming(inv);
+    const ::vise::game::World world(inv);
+    ++airport_tp_ticks_;
+
+    // Phase 0: Freeze player safely above runway & stream VCIA collision in.
+    if (airport_tp_phase_ == 0U) {
+        (void)streaming.request_collision_at_coord({kRunwayX, kRunwayY, 10.0f});
+        (void)ped.freeze_entity_position(true);
+        (void)ped.teleport({kRunwayX, kRunwayY, 22.0f}, kRunwayHeadingRad);
+        airport_tp_phase_ = 1U;
+        airport_tp_ticks_ = 0U;
+        return;
+    }
+
+    // Phase 1: Wait for tarmac collision & exact ground Z, then drop player on the runway.
+    if (airport_tp_phase_ == 1U) {
+        (void)streaming.request_collision_at_coord({kRunwayX, kRunwayY, 10.0f});
+        const auto gz = world.get_ground_z({kRunwayX, kRunwayY, 60.0f});
+        if (gz.has_value() && std::isfinite(*gz) && *gz > -5.0f && airport_tp_ticks_ >= 15U) {
+            airport_tp_ground_z_ = *gz;
+        } else if (airport_tp_ticks_ < 120U) {
+            return;
+        }
+        (void)ped.teleport({kRunwayX, kRunwayY, airport_tp_ground_z_ + 1.0f}, kRunwayHeadingRad);
+        (void)ped.freeze_entity_position(false);
+        char msg[160]{};
+        std::snprintf(msg,
+                      sizeof(msg),
+                      "Teleported player to VCIA Runway (%.1f, %.1f, %.2f) after %u ticks.",
+                      kRunwayX,
+                      kRunwayY,
+                      airport_tp_ground_z_,
+                      static_cast<unsigned>(airport_tp_ticks_));
+        log(LogLevel::Info, msg);
+        airport_tp_phase_ = 2U;
+        airport_tp_ticks_ = 0U;
+        return;
+    }
+
+    // Phase 2: Spawn P-996 LAZER Fighter Jet lined up straight down the runway right ahead!
+    if (airport_tp_phase_ == 2U) {
+        if (airport_tp_ticks_ < 8U) {
+            return;
+        }
+        const ::vise::Vec3 jet_pos{kRunwayX - 13.0f, kRunwayY, airport_tp_ground_z_ + 0.8f};
+        const auto req_opt = ::vise::spawn::create_vehicle_tracked(
+            host, kLazerJetHash64, jet_pos, kRunwayHeadingRad);
+        if (req_opt.has_value() && *req_opt != 0U) {
+            pending_spawn_req_id_ = *req_opt;
+            pending_spawn_ticks_ = 0U;
+            config::copy_fixed_str(pending_spawn_label_, "P-996 LAZER Fighter Jet");
+            log(LogLevel::Info, "Queued P-996 LAZER Fighter Jet directly on VCIA Runway.");
+        } else {
+            log(LogLevel::Warn, "VCIA Runway jet spawn request was refused.");
+        }
+        (void)::vise::spawn::give_item_to_ped(
+            host, ped.handle(), static_cast<std::uint32_t>(0x02874CE7U), 1, 3);
+        update_toast_banner("Welcome to VCIA Runway — P-996 LAZER Ready!");
+        airport_tp_active_ = false;
     }
 }
 

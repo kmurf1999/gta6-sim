@@ -1148,6 +1148,10 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
                     if (st->adapter.request_sniper_parachute_jet()) {
                         set_banner(*st, "Granting Silenced Sniper, Parachute & Jet...");
                     }
+                } else if (verb == "airport_jet") {
+                    if (st->adapter.request_airport_jet()) {
+                        set_banner(*st, "Teleporting to VCIA Airport Runway...");
+                    }
                 }
             }
         }
