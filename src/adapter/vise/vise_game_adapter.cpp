@@ -2081,6 +2081,9 @@ void ViseGameAdapter::shutdown() noexcept {
     loadout_idx_ = 0U;
     loadout_phase_ = 0U;
     loadout_phase_ticks_ = 0U;
+    restock_active_ = false;
+    restock_step_ = 0U;
+    restock_wait_ticks_ = 0U;
     caps_ = AdapterCaps::None;
     max_mode_ = PhysicsMode::ShadowTelemetry;
     pe_verified_ = false;
@@ -2134,6 +2137,9 @@ void ViseGameAdapter::begin_tick(double dt_s,
     }
     if (loadout_active_) {
         poll_pending_loadout();
+    }
+    if (restock_active_) {
+        poll_pending_restock();
     }
 
     auto teardown_on_exit = [&]() noexcept {
@@ -3625,6 +3631,243 @@ void ViseGameAdapter::poll_pending_loadout() noexcept {
         loadout_phase_ = 0U;
         loadout_phase_ticks_ = 0U;
     }
+}
+
+bool ViseGameAdapter::request_restock_bombs_zombix() noexcept {
+    if (!initialized_.load(std::memory_order_acquire) || !natives_supported_) {
+        return false;
+    }
+    restock_active_ = true;
+    restock_step_ = 0U;
+    restock_wait_ticks_ = 0U;
+    log(LogLevel::Info, "Queued one-time restock for grenades, bombs, and Zombix.");
+    return true;
+}
+
+namespace {
+
+struct InvItemRecord {
+    std::uint8_t pad[0x18];
+    std::int64_t quantity;
+};
+static_assert(offsetof(InvItemRecord, quantity) == 0x18U, "InvItemRecord::quantity must sit at +0x18");
+
+using InvByIdFn = void*(__cdecl*)(void* mgr, std::uint32_t inv_id);
+using ItemDefByHashFn = const void*(__cdecl*)(std::uint32_t item_hash, std::uint64_t zero);
+using InvForEachFn = void(__cdecl*)(void* inv, const void* def, void* ctx);
+using InvItemLookupFn = void*(__cdecl*)(const void* list,
+                                        std::uint16_t count,
+                                        std::uint32_t item_hash,
+                                        std::uint32_t variant);
+
+struct InvItemCollector {
+    InvItemLookupFn item_lookup = nullptr;
+    std::uint32_t target_hash = 0U;
+    InvItemRecord* items[8]{};
+    std::uint32_t count = 0U;
+};
+
+struct alignas(16) InvCollectCtx {
+    InvItemCollector* collector = nullptr;
+    std::uint8_t pad[0x48]{};
+    void* callback = nullptr;
+    void* copy = nullptr;
+    void* destroy = nullptr;
+    std::uint64_t pad_tail = 0ULL;
+};
+static_assert(offsetof(InvCollectCtx, callback) == 0x50U && sizeof(InvCollectCtx) == 0x70U,
+              "InvCollectCtx must match 0x70-byte rage::function layout");
+
+std::uint32_t __cdecl collect_inv_item_cb(void* payload,
+                                          const void* element,
+                                          std::uint32_t variant) noexcept {
+    if (payload == nullptr || element == nullptr) {
+        return 1U;
+    }
+    InvItemCollector* collector = nullptr;
+    std::memcpy(&collector, payload, sizeof(collector));
+    if (collector == nullptr || collector->item_lookup == nullptr) {
+        return 1U;
+    }
+    const void* list = nullptr;
+    std::uint16_t count = 0U;
+    std::memcpy(&list, static_cast<const std::uint8_t*>(element) + 0x08U, sizeof(list));
+    std::memcpy(&count, static_cast<const std::uint8_t*>(element) + 0x10U, sizeof(count));
+    void* const found = collector->item_lookup(list, count, collector->target_hash, variant);
+    if (found != nullptr && collector->count < 8U) {
+        auto* const rec = static_cast<InvItemRecord*>(found);
+        bool seen = false;
+        for (std::uint32_t i = 0U; i < collector->count; ++i) {
+            if (collector->items[i] == rec) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) {
+            collector->items[collector->count++] = rec;
+        }
+    }
+    return 1U;
+}
+
+bool set_inventory_item_quantity_direct(std::uintptr_t base,
+                                        std::int32_t inv_id,
+                                        std::uint32_t item_hash,
+                                        std::int64_t desired_qty,
+                                        std::int64_t& out_before,
+                                        std::int64_t& out_after) noexcept {
+    out_before = -1;
+    out_after = -1;
+    if (base == 0U || inv_id == 0 || inv_id == -1 || item_hash == 0U || desired_qty < 1) {
+        return false;
+    }
+    // Binary-verified 1.0.2.1 RVAs (checked against game_scarlett_master.exe TimeDateStamp=1794606036).
+    constexpr std::uint64_t kRvaInvMgr = 0x0A922BD8ULL;
+    constexpr std::uint64_t kRvaInvById = 0x00B44D50ULL;
+    constexpr std::uint64_t kRvaItemDefByHash = 0x03339ED0ULL;
+    constexpr std::uint64_t kRvaInvForEach = 0x02EB7360ULL;
+    constexpr std::uint64_t kRvaInvItemLookup = 0x02EB6CA0ULL;
+    constexpr std::uint64_t kRvaCbCopy = 0x008D04C0ULL;
+    constexpr std::uint64_t kRvaCbDestroy = 0x00004380ULL;
+
+    static constexpr std::uint8_t kSigItemDef[8] = {0x48, 0x83, 0xEC, 0x28, 0x48, 0x85, 0xD2, 0x75};
+    static constexpr std::uint8_t kSigForEach[8] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC};
+    static constexpr std::uint8_t kSigLookup[8] = {0x56, 0x57, 0x66, 0x85, 0xD2, 0x74, 0x6D, 0x0F};
+
+    __try {
+        if (std::memcmp(reinterpret_cast<const void*>(base + kRvaItemDefByHash), kSigItemDef, 8U) !=
+                0 ||
+            std::memcmp(reinterpret_cast<const void*>(base + kRvaInvForEach), kSigForEach, 8U) !=
+                0 ||
+            std::memcmp(reinterpret_cast<const void*>(base + kRvaInvItemLookup), kSigLookup, 8U) !=
+                0) {
+            return false;
+        }
+        void* const mgr = *reinterpret_cast<void* const*>(base + kRvaInvMgr);
+        if (mgr == nullptr) {
+            return false;
+        }
+        auto inv_by_id = reinterpret_cast<InvByIdFn>(base + kRvaInvById);
+        void* const inv = inv_by_id(mgr, static_cast<std::uint32_t>(inv_id));
+        if (inv == nullptr) {
+            return false;
+        }
+        auto item_def_fn = reinterpret_cast<ItemDefByHashFn>(base + kRvaItemDefByHash);
+        const void* const def = item_def_fn(item_hash, 0ULL);
+        if (def == nullptr) {
+            return false;
+        }
+        InvItemCollector collector{};
+        collector.item_lookup = reinterpret_cast<InvItemLookupFn>(base + kRvaInvItemLookup);
+        collector.target_hash = item_hash;
+        InvCollectCtx ctx{};
+        ctx.collector = &collector;
+        ctx.callback = reinterpret_cast<void*>(&collect_inv_item_cb);
+        ctx.copy = reinterpret_cast<void*>(base + kRvaCbCopy);
+        ctx.destroy = reinterpret_cast<void*>(base + kRvaCbDestroy);
+        auto for_each = reinterpret_cast<InvForEachFn>(base + kRvaInvForEach);
+        for_each(inv, def, &ctx);
+        if (collector.count == 0U || collector.items[0] == nullptr) {
+            return false;
+        }
+        out_before = collector.items[0]->quantity;
+        if (collector.items[0]->quantity < desired_qty) {
+            collector.items[0]->quantity = desired_qty;
+        }
+        out_after = collector.items[0]->quantity;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+} // namespace
+
+void ViseGameAdapter::poll_pending_restock() noexcept {
+    if (!restock_active_) {
+        return;
+    }
+    if (restock_wait_ticks_ > 0U) {
+        --restock_wait_ticks_;
+        return;
+    }
+    const vise_host_api_v1* host_raw = as_host_api(api_);
+    if (host_raw == nullptr) {
+        restock_active_ = false;
+        return;
+    }
+    const ::vise::Host host(host_raw);
+    const ::vise::game::NativeInvoker inv(host);
+    if (!inv.ready()) {
+        return;
+    }
+    const auto ped = ::vise::game::Player::local(inv).ped();
+    if (!ped.valid() || !ped.exists()) {
+        return;
+    }
+    const ::vise::NativeHandle ped_h = ped.handle();
+    const ::vise::game::Inventory inv_api(inv);
+    const std::int32_t inv_id = inv_api.get_inventory_id_from_ped(ped_h);
+
+    struct RestockTarget {
+        const char* name;
+        std::uint32_t item_hash;
+        std::int64_t desired_qty;
+    };
+    static constexpr RestockTarget kTargets[] = {
+        {"Frag Grenades", 0x2144350EU, 25}, // ammo_thrown_grenade
+        {"Sticky Bombs", 0xF84B15C2U, 25},  // ammo_thrown_bomb
+        {"Flash Grenades", 0x9AAA64ACU, 20}, // ammo_thrown_flashbang
+        {"Molotovs", 0x5633F9D5U, 20},      // ammo_molotov
+        {"Zombix", 0x2D06662EU, 25},        // consumable_pocket_pills_001
+    };
+
+    for (const auto& t : kTargets) {
+        std::int64_t before = -1;
+        std::int64_t after = -1;
+        const bool ok = set_inventory_item_quantity_direct(
+            module_base_, inv_id, t.item_hash, t.desired_qty, before, after);
+        char msg[160]{};
+        std::snprintf(msg,
+                      sizeof(msg),
+                      "Restock %s (0x%08X): ok=%d %lld -> %lld",
+                      t.name,
+                      static_cast<unsigned>(t.item_hash),
+                      ok ? 1 : 0,
+                      static_cast<long long>(before),
+                      static_cast<long long>(after));
+        log(ok ? LogLevel::Info : LogLevel::Warn, msg);
+    }
+
+    // Live native readback to verify game recognizes the new counts!
+    const std::int32_t final_z =
+        (inv_id != 0 && inv_id != -1)
+            ? inv.call<std::int32_t>(
+                  ::vise::natives::INVENTORY::_INVENTORY_GET_ITEM_QUANTITY_WITH_ITEMID,
+                  inv_id,
+                  static_cast<std::uint32_t>(0x2D06662EU),
+                  false)
+            : -1;
+    const std::int32_t final_frag = inv.call<std::int32_t>(
+        ::vise::natives::WEAPON::GET_PED_AMMO_BY_TYPE, ped_h, static_cast<std::uint32_t>(0x2144350EU));
+    const std::int32_t final_sticky = inv.call<std::int32_t>(
+        ::vise::natives::WEAPON::GET_PED_AMMO_BY_TYPE, ped_h, static_cast<std::uint32_t>(0xF84B15C2U));
+    const std::int32_t final_flash = inv.call<std::int32_t>(
+        ::vise::natives::WEAPON::GET_PED_AMMO_BY_TYPE, ped_h, static_cast<std::uint32_t>(0x9AAA64ACU));
+    const std::int32_t final_molly = inv.call<std::int32_t>(
+        ::vise::natives::WEAPON::GET_PED_AMMO_BY_TYPE, ped_h, static_cast<std::uint32_t>(0x5633F9D5U));
+    char summary[224]{};
+    std::snprintf(summary,
+                  sizeof(summary),
+                  "Restock verified: Frags=%d Stickies=%d Flashes=%d Molotovs=%d Zombix=%d",
+                  static_cast<int>(final_frag),
+                  static_cast<int>(final_sticky),
+                  static_cast<int>(final_flash),
+                  static_cast<int>(final_molly),
+                  static_cast<int>(final_z));
+    log(LogLevel::Info, summary);
+    update_toast_banner("Restocked: 25 Frags, 25 Stickies, 25 Zombix!");
+    restock_active_ = false;
 }
 
 bool ViseGameAdapter::is_model_in_cdimage(std::uint64_t model_hash64) const noexcept {

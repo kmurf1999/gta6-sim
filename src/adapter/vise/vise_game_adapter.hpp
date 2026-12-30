@@ -148,6 +148,7 @@ public:
     bool set_clock_time(std::int32_t hour, std::int32_t minute) noexcept;
     bool give_max_wallet_cash(std::int64_t& out_new_balance) noexcept;
     bool request_stealth_loadout() noexcept;
+    bool request_restock_bombs_zombix() noexcept;
     [[nodiscard]] bool is_model_in_cdimage(std::uint64_t model_hash64) const noexcept;
     void set_auto_car_fpv(bool enabled) noexcept { auto_car_fpv_ = enabled; }
     void set_wheel_aux_controls(bool horn,
@@ -214,6 +215,7 @@ private:
     void refresh_ecs_vehicle_link() noexcept;
     void poll_pending_spawn() noexcept;
     void poll_pending_loadout() noexcept;
+    void poll_pending_restock() noexcept;
 
     const void* api_ = nullptr;
     std::uintptr_t module_base_ = 0;
@@ -306,6 +308,11 @@ private:
     std::uint32_t loadout_phase_ticks_ = 0U;
     std::uint32_t loadout_granted_count_ = 0U;
     std::uint32_t loadout_suppressed_count_ = 0U;
+
+    // One-shot bombs & Zombix restock state machine.
+    bool restock_active_ = false;
+    std::uint32_t restock_step_ = 0U;
+    std::uint32_t restock_wait_ticks_ = 0U;
 
     struct ToastBannerState {
         char text[96]{};

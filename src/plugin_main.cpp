@@ -1130,6 +1130,10 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
                     if (st->adapter.request_stealth_loadout()) {
                         set_banner(*st, "Granting Stealth Loadout...");
                     }
+                } else if (verb == "restock") {
+                    if (st->adapter.request_restock_bombs_zombix()) {
+                        set_banner(*st, "Restocking Grenades, Bombs & Zombix...");
+                    }
                 }
             }
         }
