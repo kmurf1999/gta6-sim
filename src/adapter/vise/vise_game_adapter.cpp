@@ -2156,6 +2156,7 @@ void ViseGameAdapter::begin_tick(double dt_s,
         right_blinker_on_ = false;
         last_model_hash64_ = 0ULL;
         last_vehicle_class_ = 0U;
+        cached_vehicle_excluded_ = false;
         last_m3_substep_count_ = 0ULL;
         last_m3_substep_hz_ = 0.0f;
         last_m3_front_fz_n_ = 0.0f;
@@ -2219,6 +2220,19 @@ void ViseGameAdapter::begin_tick(double dt_s,
         return;
     }
 
+    // Non-car vehicle (plane, helicopter, boat, jetski, bike, bicycle, train):
+    // 0-native sleep so our wheel/physics/FFB/audio/HUD hooks never interfere with flying or boating!
+    if (ecs_probe_ok && probed_veh_ptr != 0U && probed_veh_ptr == linked_veh_ptr_ &&
+        cached_vehicle_excluded_) {
+        cached_snap_.tick_id = tick_counter_;
+        cached_snap_.sim_time_s = sim_time_accum_s_;
+        cached_snap_.in_vehicle = false;
+        cached_snap_.is_player_driving = false;
+        cached_snap_valid_ = true;
+        hud_show_driving_.store(false, std::memory_order_release);
+        return;
+    }
+
     // Passenger in same vehicle: check seat via native only every 30 ticks.
     if (ecs_probe_ok && probed_veh_ptr != 0U && probed_veh_ptr == linked_veh_ptr_ &&
         !cached_is_driver_ && passenger_seat_countdown_ > 0U) {
@@ -2248,6 +2262,7 @@ void ViseGameAdapter::begin_tick(double dt_s,
 
     const bool zero_native_driving =
         ecs_probe_ok && probed_veh_ptr != 0U && probed_veh_ptr == linked_veh_ptr_ &&
+        !cached_vehicle_excluded_ &&
         cached_is_driver_ && linked_cwheels_[0] != 0U && last_veh_handle_lo_ != 0ULL &&
         hook_tire_id_ != 0U &&
         (last_m3_tel_.has_sim_kinematics || (m3t_read_ok && m3t_read.has_sim_kinematics));
@@ -2340,6 +2355,46 @@ void ViseGameAdapter::begin_tick(double dt_s,
             clear_ecs_link(true);
             last_veh_handle_lo_ = vh.lo;
             last_veh_handle_hi_ = vh.hi;
+            cached_vehicle_excluded_ = false;
+        }
+
+        if (!same_vehicle || last_model_hash64_ == 0ULL) {
+            last_model_hash64_ = veh.model_hash();
+            last_vehicle_class_ =
+                inv.call<std::uint32_t>(::vise::natives::VEHICLE::GET_VEHICLE_CLASS, vh);
+            cached_vehicle_excluded_ =
+                inv.call<bool>(::vise::natives::VEHICLE::IS_THIS_MODEL_A_PLANE, last_model_hash64_) ||
+                inv.call<bool>(::vise::natives::VEHICLE::IS_THIS_MODEL_A_HELI, last_model_hash64_) ||
+                inv.call<bool>(::vise::natives::VEHICLE::IS_THIS_MODEL_A_BOAT, last_model_hash64_) ||
+                inv.call<bool>(::vise::natives::VEHICLE::_IS_THIS_MODEL_A_JETSKI, last_model_hash64_) ||
+                inv.call<bool>(::vise::natives::VEHICLE::IS_THIS_MODEL_A_BIKE, last_model_hash64_) ||
+                inv.call<bool>(::vise::natives::VEHICLE::IS_THIS_MODEL_A_BICYCLE, last_model_hash64_) ||
+                inv.call<bool>(::vise::natives::VEHICLE::IS_THIS_MODEL_A_TRAIN, last_model_hash64_);
+            if (cached_vehicle_excluded_) {
+                char ebuf[128]{};
+                std::snprintf(
+                    ebuf,
+                    sizeof(ebuf),
+                    "Bypassing non-car vehicle (model=0x%016llX, class=%u) - gta6-sim sleeping.",
+                    static_cast<unsigned long long>(last_model_hash64_),
+                    last_vehicle_class_);
+                log(LogLevel::Info, ebuf);
+            }
+        }
+
+        if (cached_vehicle_excluded_) {
+            clear_ecs_link(true);
+            if (ecs_probe_ok && probed_veh_ptr != 0U) {
+                linked_veh_ptr_ = probed_veh_ptr;
+            }
+            cached_is_driver_ = false;
+            cached_snap_.tick_id = tick_counter_;
+            cached_snap_.sim_time_s = sim_time_accum_s_;
+            cached_snap_.in_vehicle = false;
+            cached_snap_.is_player_driving = false;
+            cached_snap_valid_ = true;
+            hud_show_driving_.store(false, std::memory_order_release);
+            return;
         }
 
         const auto driver = inv.call<::vise::NativeHandle>(
@@ -2367,12 +2422,6 @@ void ViseGameAdapter::begin_tick(double dt_s,
                                       static_cast<std::int32_t>(4));
                 disarmed_veh_lo_ = vh.lo;
             }
-        }
-
-        if (!same_vehicle || last_model_hash64_ == 0ULL) {
-            last_model_hash64_ = veh.model_hash();
-            last_vehicle_class_ =
-                inv.call<std::uint32_t>(::vise::natives::VEHICLE::GET_VEHICLE_CLASS, vh);
         }
 
         handbrake_on = inv.call<bool>(::vise::natives::VEHICLE::_IS_VEHICLE_HANDBRAKE_ON, vh);
