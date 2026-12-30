@@ -152,6 +152,7 @@ public:
     bool request_sniper_parachute_jet() noexcept;
     [[nodiscard]] bool is_model_in_cdimage(std::uint64_t model_hash64) const noexcept;
     void set_auto_car_fpv(bool enabled) noexcept { auto_car_fpv_ = enabled; }
+    bool toggle_camera_view_mode(bool& out_now_fpv) noexcept;
     void set_wheel_aux_controls(bool horn,
                                 bool lights,
                                 bool radio,
@@ -275,6 +276,8 @@ private:
     std::uint32_t last_vehicle_class_ = 0;
     bool cached_vehicle_excluded_ = false;
     bool auto_car_fpv_ = true;
+    bool manual_cam_override_ = false;
+    bool manual_cam_fpv_ = false;
     std::uint32_t excluded_cam_guard_ticks_ = 0U;
     std::uint32_t on_foot_cam_guard_ticks_ = 0U;
     bool has_prev_kinematics_ = false;

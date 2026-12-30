@@ -2186,6 +2186,7 @@ void ViseGameAdapter::begin_tick(double dt_s,
         last_vehicle_class_ = 0U;
         cached_vehicle_excluded_ = false;
         excluded_cam_guard_ticks_ = 0U;
+        manual_cam_override_ = false;
         last_m3_substep_count_ = 0ULL;
         last_m3_substep_hz_ = 0.0f;
         last_m3_front_fz_n_ = 0.0f;
@@ -2265,7 +2266,7 @@ void ViseGameAdapter::begin_tick(double dt_s,
     // until next game restart) while keeping all wheel/physics/FFB/audio/HUD hooks sleeping!
     if (ecs_probe_ok && probed_veh_ptr != 0U && probed_veh_ptr == linked_veh_ptr_ &&
         cached_vehicle_excluded_) {
-        if (natives_supported_) {
+        if (natives_supported_ && !manual_cam_override_) {
             if (excluded_cam_guard_ticks_ > 0U) {
                 --excluded_cam_guard_ticks_;
                 if ((excluded_cam_guard_ticks_ % 5U) == 0U) {
@@ -2419,6 +2420,7 @@ void ViseGameAdapter::begin_tick(double dt_s,
             last_veh_handle_lo_ = vh.lo;
             last_veh_handle_hi_ = vh.hi;
             cached_vehicle_excluded_ = false;
+            manual_cam_override_ = false;
         }
 
         if (!same_vehicle || last_model_hash64_ == 0ULL) {
@@ -4029,6 +4031,32 @@ bool ViseGameAdapter::is_model_in_cdimage(std::uint64_t model_hash64) const noex
         return false;
     }
     return inv.call<bool>(::vise::natives::STREAMING::IS_MODEL_IN_CDIMAGE, model_hash64);
+}
+
+bool ViseGameAdapter::toggle_camera_view_mode(bool& out_now_fpv) noexcept {
+    out_now_fpv = false;
+    if (!initialized_.load(std::memory_order_acquire) || !natives_supported_) {
+        return false;
+    }
+    const vise_host_api_v1* host_raw = as_host_api(api_);
+    if (host_raw == nullptr) {
+        return false;
+    }
+    const ::vise::game::NativeInvoker inv(host_raw);
+    if (!inv.ready()) {
+        return false;
+    }
+    const bool currently_fpv = inv.call<bool>(
+        ::vise::natives::CAMERA::IS_FIRST_PERSON_CAMERA_ACTIVE, false, false, false);
+    const bool next_fpv = manual_cam_override_ ? !manual_cam_fpv_ : !currently_fpv;
+    (void)inv.invoke_void(::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, next_fpv);
+    manual_cam_override_ = true;
+    manual_cam_fpv_ = next_fpv;
+    excluded_cam_guard_ticks_ = 0U;
+    on_foot_cam_guard_ticks_ = 0U;
+    out_now_fpv = next_fpv;
+    log(LogLevel::Info, next_fpv ? "Camera toggled: First Person (F9)" : "Camera toggled: Third Person (F9)");
+    return true;
 }
 
 void ViseGameAdapter::set_wheel_aux_controls(bool horn,

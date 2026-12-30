@@ -63,6 +63,7 @@ enum KeyActionBit : std::uint32_t {
     kKeyMenuClose = 1U << 18,
     kKeyTabPrev = 1U << 19,
     kKeyTabNext = 1U << 20,
+    kKeyToggleViewMode = 1U << 21,
 };
 
 struct PluginState {
@@ -338,6 +339,9 @@ void VISE_CALL on_key_callback(void* user,
     case VK_HOME:
         bit = kKeyToggleDevStrip;
         break;
+    case VK_F9:
+        bit = kKeyToggleViewMode;
+        break;
     case VK_F11:
         bit = kKeyToggleModMenu;
         break;
@@ -504,6 +508,12 @@ void process_pending_hotkeys(PluginState& st) {
     }
     if ((keys & kKeyToggleTxMode) != 0U) {
         toggle_transmission_mode(st, ctrl_dirty);
+    }
+    if ((keys & kKeyToggleViewMode) != 0U) {
+        bool now_fpv = false;
+        if (st.adapter.toggle_camera_view_mode(now_fpv)) {
+            set_banner(st, now_fpv ? "Camera: First Person (F9)" : "Camera: Third Person (F9)");
+        }
     }
     if ((keys & kKeyGainDown) != 0U) {
         st.hw_cfg.ffb_master_gain = std::clamp(st.hw_cfg.ffb_master_gain - 0.05f, 0.05f, 2.0f);
