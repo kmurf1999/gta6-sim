@@ -126,6 +126,7 @@ public:
     void set_sequential_mode(bool sequential) noexcept;
     void set_steer_lock_scale(float hw_half_range_deg, float car_max_wheel_deg) noexcept;
     void set_gear_lugging_speed(float gear_idle_speed_mps) noexcept;
+    void set_sim_gear_ratio_sync(float sim_eff_ratio, float sim_max_rpm) noexcept;
     void set_shift_ignition_cut(bool cut) noexcept;
     void set_live_ffb_sink(LiveFfbSinkFn fn, void* user) noexcept;
     void set_tire_replace_config(const config::CarConfigPod& car,

@@ -1242,6 +1242,7 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
         const auto& car = st->effective_car_cfg;
         const std::int8_t cur_g = st->controller->last_step().telemetry.gear;
         float idle_spd = 2.5f;
+        float sim_eff_ratio = 0.0f;
         if (cur_g >= 1 && car.drivetrain.gear_count > 0U) {
             const int max_g_idx = static_cast<int>(
                 std::min<std::size_t>(car.drivetrain.gear_count,
@@ -1253,23 +1254,35 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
             const float r_w = std::max(car.tires.radius_rear_m, 0.25f);
             const float idle_rad_s = car.drivetrain.idle_rpm * (2.0f * gta6sim::math::kPi / 60.0f);
             idle_spd = (idle_rad_s * r_w) / (gr * fd);
+            sim_eff_ratio = gr * fd;
         }
         st->adapter.set_gear_lugging_speed(idle_spd);
+        st->adapter.set_sim_gear_ratio_sync(sim_eff_ratio, car.drivetrain.max_rpm);
     }
 
-    // Feed live RPM into Logitech wheel shift LEDs and procedural tire/surface/engine audio synth.
+    // Feed unified sim RPM into Logitech wheel shift LEDs and procedural tire/surface/engine audio
+    // so HUD, 3D dash tachometer (via synced effective_ratio), audio, and wheel LEDs match 1:1.
     {
         const auto& step = st->controller->last_step();
         const auto& car = st->effective_car_cfg;
         const auto& ws = st->controller->last_wheel_snapshot();
-        const float live_rpm = (live_snap.engine_rpm > 100.0f) ? live_snap.engine_rpm
-                                                               : step.telemetry.engine_rpm;
-        const float live_red = (live_snap.engine_redline_rpm > 1500.0f)
-                                   ? (live_snap.engine_redline_rpm * 0.94f)
-                                   : car.drivetrain.redline_rpm;
+        const bool mode3_rpm_live =
+            (st->ctrl_cfg.physics_mode == gta6sim::adapter::PhysicsMode::TireForceReplace) &&
+            std::isfinite(step.telemetry.engine_rpm) && step.telemetry.engine_rpm > 100.0f;
+        const float live_rpm = mode3_rpm_live
+                                   ? step.telemetry.engine_rpm
+                                   : ((live_snap.engine_rpm > 100.0f) ? live_snap.engine_rpm
+                                                                      : step.telemetry.engine_rpm);
+        const float live_red = mode3_rpm_live
+                                   ? car.drivetrain.redline_rpm
+                                   : ((live_snap.engine_redline_rpm > 1500.0f)
+                                          ? (live_snap.engine_redline_rpm * 0.94f)
+                                          : car.drivetrain.redline_rpm);
+        const float led_first = std::max(car.drivetrain.idle_rpm + 400.0f, live_red * 0.45f);
+        const float led_red = std::max(led_first + 800.0f, live_red * 0.96f);
         st->wheel.set_rpm_led_target(live_rpm,
-                                     live_red * 0.65f,
-                                     live_red,
+                                     led_first,
+                                     led_red,
                                      live_snap.in_vehicle && live_snap.is_player_driving &&
                                          st->live_setup.rpm_leds_enabled);
         if (!st->led_escape_logged && st->live_setup.rpm_leds_enabled &&
@@ -1277,12 +1290,18 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
             const std::int32_t lhr = st->wheel.last_led_escape_hr();
             if (lhr != 1) {
                 st->led_escape_logged = true;
-                char lbuf[112]{};
+                char lbuf[192]{};
                 std::snprintf(lbuf,
                               sizeof(lbuf),
-                              "Logitech DirectInput Escape RPM LEDs: hr=0x%08X (%s).",
+                              "Logitech DirectInput Escape RPM LEDs: hr=0x%08X (%s) sim=%.0f/%.0f nat=%.0f/%.0f led=[%.0f..%.0f].",
                               static_cast<unsigned int>(lhr),
-                              (lhr >= 0) ? "OK" : "unsupported");
+                              (lhr >= 0) ? "OK" : "unsupported",
+                              static_cast<double>(live_rpm),
+                              static_cast<double>(live_red),
+                              static_cast<double>(live_snap.engine_rpm),
+                              static_cast<double>(live_snap.engine_redline_rpm),
+                              static_cast<double>(led_first),
+                              static_cast<double>(led_red));
                 st->adapter.log(gta6sim::adapter::LogLevel::Info, lbuf);
             }
         }

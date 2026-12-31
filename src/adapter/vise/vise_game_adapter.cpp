@@ -133,6 +133,8 @@ struct HookSharedState {
     std::atomic<float> pad_radio_ry{0.0f};
     std::atomic<float> forward_speed_mps{0.0f};
     std::atomic<float> gear_idle_speed_mps{2.5f};
+    std::atomic<float> sim_eff_ratio{0.0f};
+    std::atomic<float> sim_max_rpm{0.0f};
     std::atomic<float> crash_impact_jolt{0.0f};
     std::atomic<std::int32_t> target_gear{1}; // -1=R, 0=N, 1..N=fwd
     std::atomic<float> clutch_engagement{1.0f};
@@ -188,6 +190,8 @@ void reset_hook_targets() noexcept {
     g_hooks.pad_radio_ry.store(0.0f, std::memory_order_relaxed);
     g_hooks.forward_speed_mps.store(0.0f, std::memory_order_relaxed);
     g_hooks.gear_idle_speed_mps.store(2.5f, std::memory_order_relaxed);
+    g_hooks.sim_eff_ratio.store(0.0f, std::memory_order_relaxed);
+    g_hooks.sim_max_rpm.store(0.0f, std::memory_order_relaxed);
     g_hooks.crash_impact_jolt.store(0.0f, std::memory_order_relaxed);
     g_hooks.target_gear.store(1, std::memory_order_relaxed);
     g_hooks.clutch_engagement.store(1.0f, std::memory_order_relaxed);
@@ -537,6 +541,19 @@ std::uint64_t __cdecl detour_base_gearbox(void* gb,
         *reinterpret_cast<float*>(p + kOffsetGbEffectiveRatio) = 0.0f;
     } else if (clutch_eng < 0.30f) {
         *reinterpret_cast<float*>(p + kOffsetGbClutchMul) = 0.0f;
+    } else if (cmd_gear >= 1 && !high_gear_stall_bog) {
+        // Sync GTA VI's native engine effective gear ratio (+0x84) to our Mode 3 sim gear ratio
+        // scaled by (native_top_rpm / sim_max_rpm) so the car's 3D dashboard tachometer needle
+        // and native engine pitch track our HUD RPM & 6/7/8-speed shifts 1:1 on stock & add-on cars.
+        const float sim_eff = g_hooks.sim_eff_ratio.load(std::memory_order_relaxed);
+        const float sim_max = g_hooks.sim_max_rpm.load(std::memory_order_relaxed);
+        if (std::isfinite(sim_eff) && sim_eff > 0.1f && std::isfinite(sim_max) &&
+            sim_max > 1000.0f && std::isfinite(top_rad) && top_rad > 10.0f) {
+            const float native_top = top_rad * kRadSToRpm;
+            const float synced_eff =
+                math::clamp(sim_eff * (native_top / sim_max), 0.5f, 35.0f);
+            *reinterpret_cast<float*>(p + kOffsetGbEffectiveRatio) = synced_eff;
+        }
     }
 
     *lowest_ptr = saved_lo;
@@ -2929,6 +2946,13 @@ void ViseGameAdapter::set_gear_lugging_speed(float gear_idle_speed_mps) noexcept
     const float safe_v =
         std::isfinite(gear_idle_speed_mps) ? std::clamp(gear_idle_speed_mps, 1.0f, 40.0f) : 2.5f;
     g_hooks.gear_idle_speed_mps.store(safe_v, std::memory_order_relaxed);
+}
+
+void ViseGameAdapter::set_sim_gear_ratio_sync(float sim_eff_ratio, float sim_max_rpm) noexcept {
+    const float safe_eff = (std::isfinite(sim_eff_ratio) && sim_eff_ratio > 0.0f) ? sim_eff_ratio : 0.0f;
+    const float safe_max = (std::isfinite(sim_max_rpm) && sim_max_rpm > 1000.0f) ? sim_max_rpm : 0.0f;
+    g_hooks.sim_eff_ratio.store(safe_eff, std::memory_order_relaxed);
+    g_hooks.sim_max_rpm.store(safe_max, std::memory_order_relaxed);
 }
 
 void ViseGameAdapter::set_shift_ignition_cut(bool cut) noexcept {
