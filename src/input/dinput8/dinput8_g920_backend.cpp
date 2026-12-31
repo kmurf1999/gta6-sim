@@ -264,7 +264,13 @@ struct DInput8G920Backend::Impl {
         esc.cbInBuffer = sizeof(payload);
         esc.lpvOutBuffer = nullptr;
         esc.cbOutBuffer = 0U;
-        return device->Escape(&esc);
+        HRESULT hr = device->Escape(&esc);
+        if (hr == DIERR_INPUTLOST || hr == DIERR_NOTACQUIRED) {
+            if (SUCCEEDED(device->Acquire())) {
+                hr = device->Escape(&esc);
+            }
+        }
+        return hr;
     }
 
     void send_zero_torque() noexcept {
