@@ -983,16 +983,19 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
     const float mass_scale =
         math::clamp(static_mass_kg / std::max(params.mass_kg, 600.0f), 0.70f, 3.00f);
 
-    // Guarantee directional straight-line stability (positive understeer gradient: b*Cr > a*Cf)
-    // using the configured real-car static weight distribution (e.g. 40/60 on 911 GT3 RS).
+    // Guarantee directional straight-line stability (positive understeer gradient: b_real*Cr > a_real*Cf)
+    // using GTA VI's ACTUAL rigid-body CG lever arms (derived from live static Fz equilibrium:
+    // a_real * static_fz_f == b_real * static_fz_r). Using the TOML's theoretical CG instead of
+    // GTA VI's real rigid-body CG breaks yaw equilibrium whenever a car's native CG sits rearward.
+    const float real_front_frac =
+        math::clamp((2.0f * static_fz_f) / std::max(static_total_fz, 1000.0f), 0.28f, 0.72f);
     const float cfg_nom_tot = std::max(params.fz_nom_front + params.fz_nom_rear, 1000.0f);
     const float cfg_front_frac = math::clamp(params.fz_nom_front / cfg_nom_tot, 0.28f, 0.72f);
-    const float front_weight_frac = cfg_front_frac;
-    const float a_frac = 1.0f - front_weight_frac; // CG distance from front axle / L
-    const float b_frac = front_weight_frac;        // CG distance from rear axle / L
+    const float a_frac = 1.0f - real_front_frac; // Real CG distance from front axle / L
+    const float b_frac = real_front_frac;        // Real CG distance from rear axle / L
     float cy_front = params.tires.cornering_stiffness_front_n_rad * mass_scale;
     float cy_rear = params.tires.cornering_stiffness_rear_n_rad * mass_scale;
-    const float min_stable_rear_cy = cy_front * (a_frac / std::max(b_frac, 0.25f)) * 1.05f;
+    const float min_stable_rear_cy = cy_front * (a_frac / std::max(b_frac, 0.25f)) * 1.06f;
     if (cy_rear < min_stable_rear_cy) {
         cy_rear = min_stable_rear_cy;
     }
@@ -1002,13 +1005,14 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
     const float cy_cfl = 0.45f * (m_corner_static / dt) * std::max(std::abs(v_long), 2.0f);
     const float cy_eff = std::min(is_front ? cy_front : cy_rear, cy_cfl);
 
-    // Zero-sum static weight-bias alignment (matches configured real-car F/R weight distribution
-    // even when GTA VI's native chassis differs, e.g. Comet S2 46/54 vs real 911 GT3 RS 40/60)
-    // plus asymmetric longitudinal weight-transfer supplement:
+    // Zero-sum rear-engine static weight-bias alignment (ONLY shifts load rearward when the car's
+    // real config is more rear-biased than GTA VI's chassis, e.g. 40/60 911 GT3 RS on 46/54 Comet;
+    // never shifts static load forward off the rear axle, which would violate a_real*Fz_f == b_real*Fz_r
+    // and induce artificial limit oversteer on 50/50 and front-engine cars!) plus longitudinal transfer:
     //  - Accel (+g): +4.8%/g per wheel rearward squat for authentic RWD/rear-engine launch dig.
-    //  - Trail braking (-g, capped cleanly at 0.50g): gentle +3.2%/g nose-loading (~6.4% axle
-    //    shift max) so light 15-30% trail braking pivots the car smoothly on its nose while hard
-    //    1.3g straight-line stops never double-count dive or starve rear stability.
+    //  - Trail braking (-g, capped at 0.50g): gentle +3.2%/g nose-loading (~6.4% axle shift max)
+    //    so light 15-30% trail braking pivots the car smoothly on its nose while hard straight-line
+    //    stops stay rock-solid.
     if (wi == 0U) {
         const float fx_sum = g_m3_tel_scratch.app_fx_n[0] + g_m3_tel_scratch.app_fx_n[1] +
                              g_m3_tel_scratch.app_fx_n[2] + g_m3_tel_scratch.app_fx_n[3];
@@ -1019,10 +1023,14 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
         const float a_lg = math::clamp(dt / 0.075f, 0.05f, 0.50f);
         g_m3_long_g_ema += a_lg * (raw_long_g - g_m3_long_g_ema);
     }
-    const float target_static_corner =
-        0.5f * static_total_fz * (is_front ? cfg_front_frac : (1.0f - cfg_front_frac));
-    const float bias_delta_fz = math::clamp(
-        target_static_corner - static_fz_corner, -0.25f * static_fz_corner, 0.25f * static_fz_corner);
+    float bias_delta_fz = 0.0f;
+    if (cfg_front_frac < real_front_frac) {
+        const float target_static_corner =
+            0.5f * static_total_fz * (is_front ? cfg_front_frac : (1.0f - cfg_front_frac));
+        bias_delta_fz = math::clamp(target_static_corner - static_fz_corner,
+                                    -0.25f * static_fz_corner,
+                                    0.25f * static_fz_corner);
+    }
     const float squat_g = std::max(g_m3_long_g_ema, 0.0f);
     const float dive_g = math::clamp(-g_m3_long_g_ema, 0.0f, 0.50f);
     const float xfer_corner_fz =
