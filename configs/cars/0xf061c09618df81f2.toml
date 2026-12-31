@@ -24,16 +24,16 @@ aero_cl_a_rear = 1.38
 model = "pacejka"
 radius_front_m = 0.345
 radius_rear_m = 0.355
-mu_peak = 1.48
-mu_slide = 1.22
+mu_peak = 1.44
+mu_slide = 1.04
 cornering_stiffness_front_n_rad = 92000.0
 cornering_stiffness_rear_n_rad = 154000.0
 long_stiffness_n = 195000.0
 relaxation_length_m = 0.28
-load_sensitivity = 0.08
+load_sensitivity = 0.12
 pacejka_b = 9.5
-pacejka_c = 1.55
-pacejka_e = -0.35
+pacejka_c = 1.66
+pacejka_e = 0.12
 
 [drivetrain]
 layout = "rwd"

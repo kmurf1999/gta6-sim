@@ -414,8 +414,16 @@ std::uint64_t __cdecl detour_set_steer_angles(void* comp32,
             (mode == 1U || mode == 2U)) {
             const float steer_r = g_hooks.steer_norm.load(std::memory_order_relaxed);
             if (std::isfinite(steer_r)) {
+                // Speed-progressive steering rack: full ±45 deg parking/city lock below 10 m/s
+                // (~22 mph), smoothly tightening to ~0.56x (~±25 deg / ~11:1 GT/sports rack) above
+                // 32 m/s (~72 mph) so high-speed driving requires real wheel angle instead of twitchy flicks.
+                const float spd_fwd =
+                    std::abs(g_hooks.forward_speed_mps.load(std::memory_order_relaxed));
+                const float t_rack = math::clamp((spd_fwd - 10.0f) / 22.0f, 0.0f, 1.0f);
+                const float rack_smooth = t_rack * t_rack * (3.0f - 2.0f * t_rack);
+                const float rack_scale = math::lerp(1.0f, 0.56f, rack_smooth);
                 // SetSteerAngles convention is positive-left; wheel input is positive-right.
-                steer_left_pos = math::clamp(-steer_r, -1.0f, 1.0f);
+                steer_left_pos = math::clamp(-steer_r * rack_scale, -1.0f, 1.0f);
                 assist_offset = 0.0f;
             }
         }
@@ -995,7 +1003,7 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
     const float b_frac = real_front_frac;        // Real CG distance from rear axle / L
     float cy_front = params.tires.cornering_stiffness_front_n_rad * mass_scale;
     float cy_rear = params.tires.cornering_stiffness_rear_n_rad * mass_scale;
-    const float min_stable_rear_cy = cy_front * (a_frac / std::max(b_frac, 0.25f)) * 1.06f;
+    const float min_stable_rear_cy = cy_front * (a_frac / std::max(b_frac, 0.25f)) * 1.10f;
     if (cy_rear < min_stable_rear_cy) {
         cy_rear = min_stable_rear_cy;
     }
@@ -1032,10 +1040,10 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
                                     0.25f * static_fz_corner);
     }
     const float squat_g = std::max(g_m3_long_g_ema, 0.0f);
-    const float dive_g = math::clamp(-g_m3_long_g_ema, 0.0f, 0.50f);
+    const float dive_g = math::clamp(-g_m3_long_g_ema, 0.0f, 0.55f);
     const float xfer_corner_fz =
         (is_front ? -1.0f : 1.0f) *
-        (static_total_fz * (0.048f * squat_g - 0.032f * dive_g));
+        (static_total_fz * (0.048f * squat_g - 0.042f * dive_g));
     const float fz_balanced =
         (fz_n > 200.0f) ? math::clamp(fz_n + bias_delta_fz + xfer_corner_fz, 0.35f * fz_n, 1.85f * fz_n)
                         : fz_n;
@@ -1322,11 +1330,18 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
         float w_long = w_spd;
         if (closed_loop_long) {
             // Coupled Pacejka/Brush Fx already respects the combined-slip friction circle!
-            // Surface-scaled rolling resistance when rolling cleanly (> 1.0 m/s).
+            // Surface-scaled rolling resistance + front over-steer scrub drag when yanking past peak.
             const float u_rr = math::clamp((std::abs(v_long) - 1.0f) / 1.8f, 0.0f, 1.0f);
             const float f_rr = -0.011f * surf.rolling_resist_mult * fz_eff * u_rr *
                                ((v_long >= 0.0f) ? 1.0f : -1.0f);
-            fx_m3 = avg_fx + f_rr;
+            float f_scrub_drag = 0.0f;
+            if (is_front && v_long > 5.0f) {
+                const float abs_a = std::abs(last_out.slip_angle_rad);
+                if (abs_a > 0.14f) { // > 8 deg front slip angle: plowing scrub bleeds entry speed
+                    f_scrub_drag = -0.28f * std::abs(avg_fy) * std::sin(std::min(abs_a - 0.14f, 0.65f));
+                }
+            }
+            fx_m3 = avg_fx + f_rr + f_scrub_drag;
             if (gear >= 1 && gas > 0.08f && brk < 0.05f && hb < 0.06f) {
                 w_long = std::max(w_spd, math::clamp((gas - 0.08f) / 0.18f, 0.0f, 1.0f));
             }
