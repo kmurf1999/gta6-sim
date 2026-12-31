@@ -54,8 +54,9 @@ torque_curve_nm = [
 ]
 
 [brakes]
-max_torque_nm = 6000.0
+max_torque_nm = 6600.0
 bias_front = 0.59
+abs_slip_target = 0.13
 
 [steering]
 # 270 deg each side = 540 deg lock-to-lock (iRacing GT3 rack; override live in F11)

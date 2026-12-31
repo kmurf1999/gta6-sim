@@ -188,15 +188,15 @@ DrivetrainOutput Drivetrain::step(const config::DrivetrainConfig& drive_cfg,
         out.wheel_drive_torque_nm[3] = t_rr;
     }
 
-    // 5. Brake bias & per-wheel ABS modulator.
+    // 5. Brake bias & per-wheel peak-holding racing-ABS modulator (matches Mode 3 physics).
     const float brake_dem = math::clamp(in.brake, 0.0f, 1.0f);
     const float hb_dem = math::clamp(in.handbrake, 0.0f, 1.0f);
     const float bias_f = math::clamp(brake_cfg.bias_front, 0.1f, 0.9f);
-    const float target_slip = std::max(brake_cfg.abs_slip_target, 0.03f);
+    const float target_slip = std::max(brake_cfg.abs_slip_target, 0.125f);
 
     for (std::size_t i = 0; i < 4; ++i) {
         const float axle_bias = (i < 2) ? bias_f : (1.0f - bias_f);
-        const float base_brake = brake_dem * brake_cfg.max_torque_nm * axle_bias;
+        const float base_brake = brake_dem * (brake_cfg.max_torque_nm * 1.38f) * axle_bias;
 
         if (brake_cfg.abs_enabled && brake_dem > 0.05f && std::abs(in.vehicle_speed_mps) > 2.5f) {
             // Check braking slip magnitude (negative slip ratio when moving forward).
@@ -206,14 +206,16 @@ DrivetrainOutput Drivetrain::step(const config::DrivetrainConfig& drive_cfg,
             const float slip_mag = braking_slip ? std::abs(in.wheel_slip_ratio[i]) : 0.0f;
             if (slip_mag > target_slip) {
                 const float err = slip_mag - target_slip;
-                const float p_cap = math::clamp(1.0f - 4.5f * err, 0.08f, 1.0f);
-                state_.abs_modulator[i] = std::min(
-                    p_cap,
-                    state_.abs_modulator[i] * std::exp(-60.0f * std::min(err * 4.0f + 0.5f, 3.0f) * dt));
+                const float p_cap = math::clamp(1.0f - 3.5f * err, 0.18f, 1.0f);
+                state_.abs_modulator[i] = std::max(
+                    0.18f,
+                    std::min(p_cap,
+                             state_.abs_modulator[i] *
+                                 std::exp(-34.0f * std::min(err * 6.0f + 0.25f, 3.0f) * dt)));
                 state_.abs_active[i] = true;
-            } else if (slip_mag < target_slip * 0.85f) {
-                state_.abs_modulator[i] = std::min(1.0f, state_.abs_modulator[i] + 5.5f * dt);
-                if (state_.abs_modulator[i] > 0.95f) {
+            } else if (slip_mag < target_slip * 0.92f) {
+                state_.abs_modulator[i] = std::min(1.0f, state_.abs_modulator[i] + 15.0f * dt);
+                if (state_.abs_modulator[i] > 0.96f) {
                     state_.abs_active[i] = false;
                 }
             }
