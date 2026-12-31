@@ -7,6 +7,8 @@
 ![APEX VI Feature Showcase](docs/marketing/feature_showcase.jpg)
 
 > **Story Mode / Offline Only.** Contains zero Rockstar Games assets or game binaries. Built for **GTA VI `1.0.2.1`** (`game_scarlett_master.exe`, PE `TimeDateStamp = 1794606036`) on **VISE `v1.2+` / Vodka Continued**.
+>
+> **Latest Release:** Download [`gta6-sim-v1.0.0.zip`](https://github.com/kmurf1999/gta6-sim/releases/tag/v1.0.0) from GitHub Releases.
 
 ---
 
@@ -111,3 +113,9 @@ To build a clean release archive for GitHub Releases or `gta6-mods.fr`:
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/package_release.ps1 -Version "1.0.0"
 ```
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
