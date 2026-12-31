@@ -1,10 +1,6 @@
 # SIM VI (`gta6-sim`) — Real Sim-Racing Physics & 250 Hz Wheel FFB for GTA VI
 
-![SIM VI Hero Banner](docs/marketing/hero_banner.jpg)
-
 **Turn Vice City into a real sim rig.** **SIM VI** replaces GTA VI's arcade vehicle handling with true **iRacing-grade Pacejka 6.1 tire & drivetrain physics**, single-clock **250 Hz Force Feedback**, **full Logitech G923 wheel cockpit support** (paddles, radio wheel, live brake bias, TC dial, blinkers, RPM shift LEDs), and **26+ individually tuned real-world cars** — while preserving native collisions, suspension, and damage.
-
-![SIM VI Feature Showcase](docs/marketing/feature_showcase.jpg)
 
 > **Story Mode / Offline Only.** Contains zero Rockstar Games assets or game binaries. Built for **GTA VI `1.0.2.1`** (`game_scarlett_master.exe`, PE `TimeDateStamp = 1794606036`) on **VISE `v1.2+` / Vodka Continued**.
 >
@@ -56,8 +52,6 @@
 ---
 
 ## Controls
-
-![Logitech G923 / G920 Wheel Button Map](docs/marketing/wheel_button_map.jpg)
 
 ### Keyboard Shortcuts
 | Key | Action |
