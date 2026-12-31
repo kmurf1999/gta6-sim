@@ -632,6 +632,7 @@ std::array<sim::TireState, 4> g_m3_tire_states{};
 std::array<float, 4> g_m3_wheel_omega{};
 std::array<bool, 4> g_m3_wheel_omega_init{};
 std::array<float, 4> g_m3_abs_mod{1.0f, 1.0f, 1.0f, 1.0f};
+float g_m3_abs_pulse_phase = 0.0f;
 float g_m3_shift_tq_scale = 1.0f;
 float g_m3_static_fz_front = 0.0f;
 float g_m3_static_fz_rear = 0.0f;
@@ -646,7 +647,7 @@ const sim::PacejkaTireModel g_m3_pacejka_model{};
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
-void publish_m3_live_ffb(float v_long, float v_lat) noexcept {
+void publish_m3_live_ffb(float v_long, float v_lat, float dt) noexcept {
     struct InFlightGuard {
         std::atomic<std::uint32_t>& counter;
         explicit InFlightGuard(std::atomic<std::uint32_t>& c) noexcept : counter(c) {
@@ -672,10 +673,26 @@ void publish_m3_live_ffb(float v_long, float v_lat) noexcept {
             : std::hypot(std::isfinite(v_long) ? v_long : 0.0f,
                          std::isfinite(v_lat) ? v_lat : 0.0f);
 
-    // Unified kerb tug + 22-38 Hz curb rumble + directional crash shock published from begin_tick.
+    // Tactile 14 Hz symmetric steering-rim pulse while front racing-ABS is actively modulating.
+    float abs_pulse = 0.0f;
+    const bool front_abs = (g_m3_abs_mod[0] < 0.96f || g_m3_abs_mod[1] < 0.96f);
+    if (front_abs && speed_mps > 4.0f) {
+        const float safe_dt = (std::isfinite(dt) && dt > 1e-5f && dt < 0.05f) ? dt : 0.01f;
+        g_m3_abs_pulse_phase += 14.0f * 2.0f * math::kPi * safe_dt;
+        if (g_m3_abs_pulse_phase > 2.0f * math::kPi) {
+            g_m3_abs_pulse_phase -= 2.0f * math::kPi;
+        }
+        const float min_mod = std::min(g_m3_abs_mod[0], g_m3_abs_mod[1]);
+        const float depth = math::clamp((0.96f - min_mod) / 0.35f, 0.45f, 1.0f);
+        abs_pulse = 0.34f * depth * std::sin(g_m3_abs_pulse_phase);
+    } else {
+        g_m3_abs_pulse_phase = 0.0f;
+    }
+
+    // Unified kerb tug + 22-38 Hz curb rumble + directional crash shock + 14 Hz ABS pulse.
     const float kerb_crash_jolt = g_hooks.crash_impact_jolt.load(std::memory_order_relaxed);
-    const float total_jolt =
-        std::isfinite(kerb_crash_jolt) ? math::clamp(kerb_crash_jolt, -1.0f, 1.0f) : 0.0f;
+    const float base_jolt = std::isfinite(kerb_crash_jolt) ? kerb_crash_jolt : 0.0f;
+    const float total_jolt = math::clamp(base_jolt + abs_pulse, -1.0f, 1.0f);
 
     sink(user,
          g_m3_tel_scratch.mz_sat_nm[0],
@@ -787,6 +804,7 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
         g_m3_wheel_omega.fill(0.0f);
         g_m3_wheel_omega_init.fill(false);
         g_m3_abs_mod.fill(1.0f);
+        g_m3_abs_pulse_phase = 0.0f;
         g_m3_static_fz_front = 0.0f;
         g_m3_static_fz_rear = 0.0f;
         g_m3_tel_scratch = LiveSubstepTireTelemetry{};
@@ -890,10 +908,12 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
         g_m3_tel_scratch.abs_active =
             (g_m3_abs_mod[0] < 0.96f || g_m3_abs_mod[1] < 0.96f ||
              g_m3_abs_mod[2] < 0.96f || g_m3_abs_mod[3] < 0.96f);
+        g_m3_tel_scratch.front_abs_active =
+            (g_m3_abs_mod[0] < 0.96f || g_m3_abs_mod[1] < 0.96f);
         g_m3_tel_scratch.substep_dt = dt;
         ++g_m3_tel_scratch.hit_count;
         if (wi == 1U && want_m3_ffb) {
-            publish_m3_live_ffb(v_long, v_lat);
+            publish_m3_live_ffb(v_long, v_lat, dt);
         }
         if (wi == 3U) {
             g_hooks.m3_tel_seqlock.write(g_m3_tel_scratch);
@@ -1072,8 +1092,11 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
 
     const float brake_bias = is_front ? math::clamp(params.brakes.bias_front, 0.35f, 0.85f)
                                       : (1.0f - math::clamp(params.brakes.bias_front, 0.35f, 0.85f));
+    // 1.38x hydraulic headroom ensures real calipers can saturate peak high-grip + high-downforce
+    // front tires around 65-80% pedal and cleanly engage racing ABS (or lock up when ABS is OFF).
     const float t_brake_base =
-        (brk > 0.02f) ? (brk * params.brakes.max_torque_nm * mass_scale * brake_bias) : 0.0f;
+        (brk > 0.02f) ? (brk * (params.brakes.max_torque_nm * 1.38f) * mass_scale * brake_bias)
+                      : 0.0f;
     const float t_hb_base = (!is_front && hb > 0.06f) ? (hb * 2800.0f * mass_scale) : 0.0f;
 
     // 4 internal substeps (~400 Hz) with reflected engine flywheel inertia & full Salisbury LSD.
@@ -1189,17 +1212,18 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
         sum_fy += last_out.fy_lat_n;
 
         if (closed_loop_long) {
-            // Stateful per-wheel ABS modulator (bleed exp(-60*over*sub_dt), recover +5.5*sub_dt).
+            // Stateful peak-holding racing-ABS modulator (tracks Pacejka ~12.5-15% peak slip
+            // with proportional bleed and brisk +15/s pressure recovery for full 1.5-1.7g decel).
             float t_brk = t_brake_base;
             if (params.brakes.abs_enabled && t_brake_base > 10.0f && v_long > 3.0f) {
-                const float target_slip = std::max(params.brakes.abs_slip_target, 0.08f);
+                const float target_slip = std::max(params.brakes.abs_slip_target, 0.125f);
                 const float slip_mag = (last_out.slip_ratio < 0.0f) ? -last_out.slip_ratio : 0.0f;
                 if (slip_mag > target_slip) {
-                    const float over = std::min((slip_mag - target_slip) * 4.0f + 0.5f, 3.0f);
+                    const float over = std::min((slip_mag - target_slip) * 6.0f + 0.25f, 3.0f);
                     g_m3_abs_mod[wi] =
-                        std::max(0.08f, g_m3_abs_mod[wi] * std::exp(-60.0f * over * sub_dt));
-                } else if (slip_mag < target_slip * 0.85f) {
-                    g_m3_abs_mod[wi] = std::min(1.0f, g_m3_abs_mod[wi] + 5.5f * sub_dt);
+                        std::max(0.18f, g_m3_abs_mod[wi] * std::exp(-34.0f * over * sub_dt));
+                } else if (slip_mag < target_slip * 0.92f) {
+                    g_m3_abs_mod[wi] = std::min(1.0f, g_m3_abs_mod[wi] + 15.0f * sub_dt);
                 }
                 t_brk = t_brake_base * g_m3_abs_mod[wi];
             } else {
@@ -1283,11 +1307,13 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
     g_m3_tel_scratch.abs_active =
         (g_m3_abs_mod[0] < 0.96f || g_m3_abs_mod[1] < 0.96f ||
          g_m3_abs_mod[2] < 0.96f || g_m3_abs_mod[3] < 0.96f);
+    g_m3_tel_scratch.front_abs_active =
+        (g_m3_abs_mod[0] < 0.96f || g_m3_abs_mod[1] < 0.96f);
     ++g_m3_tel_scratch.hit_count;
 
     // Direct 90-136 Hz physics-substep -> 250 Hz FFB publish right after FR (wi == 1) finishes.
     if (wi == 1U && want_m3_ffb) {
-        publish_m3_live_ffb(v_long, v_lat);
+        publish_m3_live_ffb(v_long, v_lat, dt);
     }
 
     if (wi == 3U || (g_m3_tel_scratch.hit_count & 3ULL) == 0ULL) {
@@ -3087,7 +3113,12 @@ float ViseGameAdapter::last_m3_front_slip_ratio() const noexcept {
     }
     const float s0 = std::isfinite(last_m3_tel_.slip_ratio[0]) ? std::abs(last_m3_tel_.slip_ratio[0]) : 0.0f;
     const float s1 = std::isfinite(last_m3_tel_.slip_ratio[1]) ? std::abs(last_m3_tel_.slip_ratio[1]) : 0.0f;
-    return std::max(s0, s1);
+    float peak = std::max(s0, s1);
+    if (last_m3_tel_.front_abs_active) {
+        // Distinct audible front-tire ABS threshold scrub (below full 1.0 lockup squeal).
+        peak = std::max(peak, 0.24f);
+    }
+    return peak;
 }
 
 float ViseGameAdapter::last_m3_rear_slip_ratio() const noexcept {

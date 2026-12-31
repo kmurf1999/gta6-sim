@@ -89,6 +89,7 @@ struct LiveSubstepTireTelemetry {
     std::uint64_t hit_count = 0;
     std::uint8_t wheel_mask = 0;
     bool abs_active = false;
+    bool front_abs_active = false;
 };
 
 static_assert(std::is_trivially_copyable_v<LiveSubstepTireTelemetry>,
