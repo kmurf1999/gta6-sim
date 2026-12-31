@@ -31,7 +31,7 @@
   - 44.1 kHz stereo procedural DSP: warm low-mid front understeer & ABS threshold scrub, rear oversteer/wheelspin howl, loose gravel pebble crunch, wet wheel-arch spray, serrated kerb thumps, and deep chassis crash booms—layered cleanly beneath GTA VI's synced native engine audio.
 - **iRacing-Style HUD & Unified `F4` 4-Tab Mod Menu:**
   - Compact bottom-right telemetry cluster (Gear, RPM/Redline + 5-segment shift bar, `MPH`/`KM/H`, Brake Bias, TC, ABS, FFB Clipping, live Surface badge) + scrolling **Throttle / Brake / Clutch / Steering trace chart**.
-  - **`F4` 4-Tab Mod Menu** (zero conflict with Vodka Continued's `F5`–`F11` shortcuts): `Car Setup` (including per-car `Car FFB Scale` & `SEQ / AUTO`), `Wheel & FFB`, `Pedals & Audio`, plain-English hover explanations for every setting, automatic **per-car setup saving** (`configs/setups/<profile>.toml` + global `configs/hardware/g920_default.toml` on **`S`**), and a built-in **`Car Spawner`** tab with **26 tuned stock GTA VI cars** across 5 classes + auto-detected Valet add-on cars (**2024 Mercedes-AMG GT 63 `gt63`**, **2023 Audi R8 V10 Performance `r8`**). Spawned cars automatically clear stolen/alarm flags.
+  - **`F4` 4-Tab Mod Menu** (zero conflict with Vodka Continued's `F5`–`F11` shortcuts): `Car Setup` (including per-car `Car FFB Scale` & `SEQ / AUTO`), `Wheel & FFB`, `Pedals & Audio`, plain-English hover explanations for every setting, automatic **per-car setup saving** (`configs/setups/<profile>.toml` + global `configs/hardware/g920_default.toml` on **`S`**), and a built-in **`Car Spawner`** tab with **27 tuned stock GTA VI cars** (including the ND2 MX-5 Cup-tuned **Benefactor Spritz** roadster!) across 5 classes + auto-detected Valet add-on cars (**2024 Mercedes-AMG GT 63 `gt63`**, **2023 Audi R8 V10 Performance `r8`**). Spawned cars automatically clear stolen/alarm flags.
 - **Car-Only Smart Bypass (Zero Camera Overrides):**
   - Automatically sleeps (zero FFB/HUD/audio interference) on planes, helicopters, boats, jetskis, motorcycles, bicycles, and trains—and never overrides or locks your game camera view mode.
 
@@ -61,7 +61,7 @@
            └── hardware/g920_default.toml
    ```
 2. Plug in your steering wheel and launch **GTA VI `1.0.2.1`**.
-3. Hop into any car (or press **`F4`** → **`Car Spawner`** to spawn one of the 26+ tuned cars), drive a few corners, tap **`A`** inside **`F4`** for one-key **Auto-FFB**, dial in your brake/throttle cutoffs in **`Pedals & Audio`**, and press **`S`** to save your hardware & per-car setup.
+3. Hop into any car (or press **`F4`** → **`Car Spawner`** to spawn one of the 27+ tuned cars), drive a few corners, tap **`A`** inside **`F4`** for one-key **Auto-FFB**, dial in your brake/throttle cutoffs in **`Pedals & Audio`**, and press **`S`** to save your hardware & per-car setup.
 
 ---
 

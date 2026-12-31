@@ -1,0 +1,74 @@
+# Benefactor Spritz (spritz) — Compact 2-Seat Roadster tuned to ND2 Mazda MX-5 / Global MX-5 Cup spec.
+# Inherits from configs/classes/sports_modern.toml and auto-loads on model hash 0xCECE28CC3ED61D3E.
+
+[meta]
+model_hash = 0x3ED61D3E
+name = "Benefactor Spritz (MX-5 Cup)"
+class = "sports_modern"
+
+[chassis]
+# Authentic ND2 MX-5 / Global MX-5 Cup 50/50 lightweight roadster geometry.
+mass_kg = 1060.0
+wheelbase_m = 2.310
+track_front_m = 1.495
+track_rear_m = 1.505
+cg_height_m = 0.44
+front_weight_bias = 0.50
+aero_cd_a = 0.64
+aero_cl_a_front = 0.06
+aero_cl_a_rear = 0.10
+
+[tires]
+# Square 205/45 R17 track-day/Cup tires: ultra-communicative, progressive slip & easy catchable rotation.
+model = "pacejka"
+radius_front_m = 0.308
+radius_rear_m = 0.308
+mu_peak = 1.18
+mu_slide = 0.96
+cornering_stiffness_front_n_rad = 74000.0
+cornering_stiffness_rear_n_rad = 84000.0
+long_stiffness_n = 110000.0
+relaxation_length_m = 0.30
+load_sensitivity = 0.08
+pacejka_b = 8.8
+pacejka_c = 1.48
+pacejka_e = -0.22
+
+[drivetrain]
+# Skyactiv-G 2.0L NA I4 (181 hp @ 7000 RPM, 205 Nm @ 4000 RPM, 7500 RPM redline)
+# paired with authentic ND2 close-ratio 6-speed gearbox & Torsen LSD.
+layout = "rwd"
+diff_type = "lsd"
+idle_rpm = 850.0
+redline_rpm = 7500.0
+max_rpm = 7700.0
+engine_inertia_kgm2 = 0.13
+final_drive = 2.866
+lsd_preload_nm = 45.0
+lsd_power_lock = 0.52
+lsd_coast_lock = 0.22
+gear_ratios = [5.09, 2.99, 2.04, 1.59, 1.29, 1.00]
+shift_time_s = 0.055
+torque_curve_nm = [
+  [1500, 155],
+  [3000, 188],
+  [4000, 205],
+  [6000, 198],
+  [7000, 185],
+  [7500, 168]
+]
+
+[brakes]
+max_torque_nm = 4000.0
+bias_front = 0.62
+abs_enabled = true
+abs_slip_target = 0.13
+
+[steering]
+max_wheel_angle_deg = 270.0
+max_road_wheel_deg = 45.0
+steer_ratio = 13.8
+
+[ffb]
+gain = 0.96
+lpf_cutoff_hz = 56.0
