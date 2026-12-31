@@ -1,8 +1,8 @@
-# APEX VI (`gta6-sim`) — Sim-Racing Physics & 250 Hz Wheel FFB for GTA VI
+# APEX VI (`gta6-sim`) — It Drives Like iRacing in GTA VI
 
 ![APEX VI Hero Banner](docs/marketing/hero_banner.jpg)
 
-**Turn Vice City into a real sim rig.** **APEX VI** replaces GTA VI's arcade vehicle grip with a live closed-loop **Pacejka 6.1** tire & drivetrain simulation, single-clock **250 Hz DirectInput8 Force Feedback**, tactile **14 Hz ABS** wheel feedback, synced **Logitech RPM shift LEDs**, in-cockpit tire/surface audio, and an **iRacing-style telemetry HUD**—all while keeping GTA VI's native collisions, suspension, and damage intact.
+**Turn Vice City into a real sim rig.** **APEX VI** replaces GTA VI's arcade vehicle handling with true **iRacing-grade Pacejka 6.1 tire & drivetrain physics**, single-clock **250 Hz Force Feedback**, **full Logitech G923 wheel cockpit support** (paddles, radio wheel, live brake bias, TC dial, blinkers, RPM shift LEDs), and **26+ individually tuned real-world cars** — while preserving native collisions, suspension, and damage.
 
 ![APEX VI Feature Showcase](docs/marketing/feature_showcase.jpg)
 
@@ -12,44 +12,35 @@
 
 ---
 
-## Key Features
+## Why Sim Racers Love APEX VI
 
-- **Mode 3 Closed-Loop Pacejka Tire & Drivetrain Physics (`TireForceReplace`):**
-  - Pacejka Magic Formula 6.1 combined-slip `Fx`/`Fy` (plus switchable Analytic Brush model) running live inside GTA VI's physics substep (~90–150 Hz) while preserving native vehicle collisions, suspension vertical `Fz`, and chassis damage.
-  - ~400 Hz 4-substep wheel-spin ODE with reflected flywheel inertia, Salisbury limited-slip differential (preload + power/coast lock), zero-sum per-car static weight-bias alignment (e.g., authentic **40/60 rear-engine** launch bite on the Comet S2 GT3 RS), longitudinal squat/dive weight transfer, and 7-surface grip/drag classification (`Asphalt`, `Concrete`, `Kerb`, `Wet`, `Gravel`, `Grass`, `Sand/Mud`).
-- **Peak-Holding Racing ABS, Launch-Ready TC & Live Brake Bias:**
-  - Full hydraulic caliper headroom across all 28 cars so you hit crisp threshold braking around 60–75% pedal, trigger peak-holding racing ABS with a tactile **14 Hz pulse through the steering wheel** + distinct front-tire ABS scrub audio, or toggle **`ABS: OFF`** for pure front-wheel lockup & threshold braking.
-  - Live **Brake Bias (`±0.5%` front)**, **Diff Power Lock**, **Handling Balance**, and launch-friendly progressive **Traction Control (`OFF` / `TC 1–5`)** that grips cleanly right off the line from `0.5 m/s`.
-- **1:1 Synced DCT Sequential / Auto Gearbox & Dash Telemetry:**
-  - Non-hunting **Sequential (`SEQ`)** and **Automatic (`AUTO`)** DCT transmission with rev-matched downshift blips, smooth 18 ms upshift torque ramping, physical clutch pedal support, and high-gear launch lugging protection.
-  - Live wheel-radius & physics-thread gearbox sync keeps **3D cockpit tachometers**, **native engine audio**, **bottom-right HUD**, and **Logitech shift LEDs** locked 1:1 across all stock and add-on cars.
-- **250 Hz DirectInput8 Force Feedback & Plug-and-Play Multi-Wheel Support:**
-  - Single-clock 250 Hz FFB driven directly from front-tire self-aligning torque (pneumatic + mechanical trail), 2nd-order Butterworth LPF, slew-rate limiter, soft-knee compressor, active + dry-scrub damping, 900°/per-car soft-lock walls, directional kerb/crash jolts, 14 Hz ABS chatter, one-key **`[A]` Auto-FFB**, and **WheelCheck LUT** CSV support.
-  - Declarative USB `(VID, PID)` profile table ([`src/input/wheel_profiles.hpp`](src/input/wheel_profiles.hpp)) supporting **Logitech** (G923 Xbox/PS, G920, G29, G27, G25, DFGT, G PRO), **Thrustmaster** (T300RS, TX, T-GT, T150, TMX, T248, T500RS, T818), **Fanatec** (CSL DD, CSW v2.5, CSL Elite, Podium DD1/DD2), **MOZA**, **Simagic**, **Simucube**, **CAMMUS**, plus an automatic **generic DirectInput8 FFB wheel fallback**.
-  - **Conflict-Free Logitech RPM Shift LEDs** via the official Logitech DirectInput `Escape` driver path—zero raw HID handle contention with G HUB.
-- **In-Cockpit Tire & Surface Audio (Paired with Native Engine Audio):**
-  - 44.1 kHz stereo procedural DSP: warm low-mid front understeer & ABS threshold scrub, rear oversteer/wheelspin howl, loose gravel pebble crunch, wet wheel-arch spray, serrated kerb thumps, and deep chassis crash booms—layered cleanly beneath GTA VI's synced native engine audio.
-- **iRacing-Style HUD & Unified `F4` 4-Tab Mod Menu:**
-  - Compact bottom-right telemetry cluster (Gear, RPM/Redline + 5-segment shift bar, `MPH`/`KM/H`, Brake Bias, TC, ABS, FFB Clipping, live Surface badge) + scrolling **Throttle / Brake / Clutch / Steering trace chart**.
-  - **`F4` 4-Tab Mod Menu** (zero conflict with Vodka Continued's `F5`–`F11` shortcuts): `Car Setup` (including per-car `Car FFB Scale` & `SEQ / AUTO`), `Wheel & FFB`, `Pedals & Audio`, plain-English hover explanations for every setting, automatic **per-car setup saving** (`configs/setups/<profile>.toml` + global `configs/hardware/g920_default.toml` on **`S`**), and a built-in **`Car Spawner`** tab with **26 tuned stock GTA VI cars** across 5 classes + auto-detected Valet add-on cars (**2024 Mercedes-AMG GT 63 `gt63`**, **2023 Audi R8 V10 Performance `r8`**). Spawned cars automatically clear stolen/alarm flags.
-- **Car-Only Smart Bypass (Zero Camera Overrides):**
-  - Automatically sleeps (zero FFB/HUD/audio interference) on planes, helicopters, boats, jetskis, motorcycles, bicycles, and trains—and never overrides or locks your game camera view mode.
+### 1. Full Logitech G923 Cockpit Support *(+ Thrustmaster, Fanatec, MOZA & Direct Drive)*
+- **Drive Without Touching Your Keyboard:** Paddle-shift (`SEQ` or `AUTO`), operate the **Radio Wheel** (`B` hold + D-Pad), adjust **Brake Bias (`+/-`)** and **Traction Control (`Red Dial`)** live mid-lap, trigger **blinkers (`LSB/RSB`)**, **headlights**, **horn**, **handbrake (`A`)**, **open door / exit (`X/Y`)**, and **look left/right/behind** in cockpit view.
+- **Native Synced RPM Shift LEDs:** Official Logitech DirectInput `Escape` RPM shift lights locked 1:1 to every car's redline with zero G HUB contention.
+- **Plug-and-Play Wheel Registry:** Auto-detects **Logitech** (G923, G920, G29, G27, G25, DFGT, G PRO), **Thrustmaster**, **Fanatec**, **MOZA**, **Simagic**, **Simucube**, **CAMMUS**, plus a generic DirectInput8 FFB fallback ([`src/input/wheel_profiles.hpp`](src/input/wheel_profiles.hpp)).
 
----
+### 2. Real Sim-Racing Physics — It Drives Like iRacing
+- **Closed-Loop Pacejka 6.1 Grip & Genuine Front Washout:** Running live inside GTA VI's physics substep (~90–150 Hz). Tires peak around **7–9° slip angle** and authentically **wash out & scrub speed** if you yank the wheel off-brake. Trail brake gently (15–25%) to load the nose and rotate smoothly around the apex with your pedals.
+- **250 Hz DirectInput8 Force Feedback:** Driven straight from front-tire self-aligning torque (pneumatic + mechanical trail), Butterworth LPF, slew-rate limiter, soft-knee compressor, active + dry-scrub damping, speed-progressive steering rack (~11:1 at highway speed, full ±45° lock for parking), **`[A]` Auto-FFB**, and **WheelCheck LUT** CSV support.
+- **Racing ABS, Tactile 14 Hz Wheel Pulse & Bosch Select-Low Rear EBD:** Crisp threshold braking around 60–75% pedal, **14 Hz ABS chatter** right through the steering rim, rock-solid straight-line stops via Select-Low Rear EBD, or flip **`ABS: OFF`** for raw front-wheel lockup.
+- **~400 Hz Wheel-Spin Drivetrain, Salisbury LSD & 7-Surface Audio:** 4-substep wheel-spin ODE, preload/power/coast LSD, rev-matched DCT downshifts, launch-ready `TC 1–5`, 7 surface types (`Asphalt`, `Concrete`, `Kerb`, `Wet`, `Gravel`, `Grass`, `Sand/Mud`), and procedural 44.1 kHz in-cockpit tire/surface audio layered cleanly beneath synced native engine audio.
 
-## Requirements
-
-1. **GTA VI `1.0.2.1`** (`game_scarlett_master.exe`, PE `TimeDateStamp = 1794606036`)
-2. **VISE `v1.2+`** (bundled with **Vodka Continued**)
-3. **Steering Wheel Driver:**
-   - **Logitech wheels:** Install **Logitech G HUB**, set Operating Range to **900°**, and keep **Centering Spring OFF**.
-   - **Other wheels (Thrustmaster / Fanatec / MOZA / Simagic / DD):** Set driver rotation to **900°** (or match `Max Wheel Angle` in `F4`).
+### 3. 26+ Cars Individually Tuned for Realism
+- Hand-calibrated per-car TOML profiles (real weight, weight bias, aero, Pacejka curves, dyno torque, gear ratios, brakes, FFB) with **1:1 synced 3D gauges, HUD, and shift LEDs**, automatic **per-car saved setups (`S`)**, and clean non-stolen spawning inside **`F4` → `Car Spawner`**:
+  - **SUPER:** Pfister Comet S2 GT3 RS, Grotti Itali RSX (SF90), Progen Emerus (Senna), Pegassi Tempesta (Huracán), Truffade Thrax (Divo) + conditional Valet **Audi R8 V10 (`r8`)**
+  - **SPORTS:** Ubermacht Cypher (BMW M2 CS), Pfister Growler (718 Cayman), Grotti Carbonizzare, Invetero Coquette, Coquette D10, Bravado Banshee + conditional Valet **Mercedes-AMG GT 63 (`gt63`)**
+  - **MUSCLE:** Dominator GT, Gauntlet Hellfire, Dominator ASP, '19 Buffalo, '69 Gauntlet Custom
+  - **CLASSICS:** '85 Karin Futo (AE86, no ABS), '85 Ubermacht Sentinel (E30 M3), '88 Pfister Comet (930 Turbo), '64 Mamba GT (Cobra 427), '90 Annis Elegy (R32 GT-R)
+  - **RALLY & SUV:** Emperor Sultan (AWD Rally), Albany V-STR, Benefactor Schafter V12, Pegassi Toros, Canis Kamacho
+- **Clean iRacing HUD & Smart Bypass:** Compact bottom-right telemetry + scrolling pedal/steering trace chart, unified **`F4`** 4-tab menu with hover descriptions (zero conflict with Vodka Continued's `F5`–`F11`), zero forced camera overrides, and automatic bypass on planes, helicopters, boats, bikes, and trains.
 
 ---
 
-## Installation
+## Requirements & Installation
 
-1. Extract `gta6-sim-v1.0.0.zip` into your **Vodka Continued / VISE** root folder so files land at:
+1. **GTA VI `1.0.2.1`** (`game_scarlett_master.exe`, PE `TimeDateStamp = 1794606036`) + **VISE `v1.2+` / Vodka Continued**
+2. **Wheel Driver:** Set rotation to **900°** (in Logitech G HUB, keep **Centering Spring OFF**).
+3. Extract `gta6-sim-v1.0.0.zip` into your **Vodka Continued / VISE** root folder so files land at:
    ```text
    <your-vodka-folder>/
    └── plugins/
@@ -60,8 +51,7 @@
            ├── cars/0x*.toml
            └── hardware/g920_default.toml
    ```
-2. Plug in your steering wheel and launch **GTA VI `1.0.2.1`**.
-3. Hop into any car (or press **`F4`** → **`Car Spawner`** to spawn one of the 26+ tuned cars), drive a few corners, tap **`A`** inside **`F4`** for one-key **Auto-FFB**, dial in your brake/throttle cutoffs in **`Pedals & Audio`**, and press **`S`** to save your hardware & per-car setup.
+4. Launch GTA VI `1.0.2.1` with your wheel plugged in. Press **`F4`** → **`Car Spawner`** to jump into any car, tap **`A`** inside **`F4`** for **Auto-FFB**, dial in your pedal cutoffs in **`Pedals & Audio`**, and press **`S`** to save.
 
 ---
 
@@ -79,23 +69,16 @@
 | Control | Action |
 |---|---|
 | **Right / Left Paddle** | Shift Up / Down (`SEQ`), or `R ↔ N ↔ 1` at stop & temporary override (`AUTO`) |
+| **`+` / `-` Rocker** | Live Brake Bias (`+0.5%` / `-0.5%` Front) |
+| **Red Dial CW / CCW** | Live Traction Control (`OFF` / `TC 1–5`) |
+| **Red Dial Center (hold)** | Horn |
 | **`A` (hold)** | Handbrake |
 | **`B` (tap / hold + D-Pad)** | Tap = next radio station; Hold + D-Pad = Radio Wheel (release `B` to select) |
 | **`X` / `Y` (tap)** | Toggle driver door / Exit vehicle |
 | **`LSB` / `RSB` (tap)** | Left / Right turn signal (blinkers) |
 | **D-Pad Up (tap)** | Headlights (`Off / Low / High`) |
 | **D-Pad Left / Right / Down** | Look Left / Right / Behind in cockpit view |
-| **Red Dial Center (hold)** | Horn |
-| **`+` / `-` Rocker** | Live Brake Bias (`+0.5%` / `-0.5%` Front) |
-| **Red Dial CW / CCW** | Live Traction Control (`OFF` / `TC 1–5`) |
 | **Hamburger / Two Squares** | Native Pause Menu & Map / Camera View |
-
----
-
-## Adding Support for More Wheels or Add-On Cars
-
-- **New Wheel Model:** Add one row to `kWheelProfiles[]` in [`src/input/wheel_profiles.hpp`](src/input/wheel_profiles.hpp) with its USB `(VID, PID)`, FFB polarity default, and paddle/handbrake button masks. Unlisted DirectInput8 FFB wheels also connect automatically via the generic fallback.
-- **New Add-On Car:** Drop a tuned `configs/cars/0x<16-hex-mm3-64>.toml` file into `plugins/configs/cars/` and add one `is_addon = true` entry in [`src/config/car_spawn_catalog.hpp`](src/config/car_spawn_catalog.hpp) — it appears automatically in **`F4` → `Car Spawner`** only when installed via Valet/CarLoader.
 
 ---
 
@@ -106,11 +89,6 @@ Place the official `letilav0/VISE` headers in `third_party/vise/include/`, then 
 ```powershell
 cmake --preset windows-msvc-release
 cmake --build build/windows-msvc-release --parallel
-```
-
-To build a clean release archive for GitHub Releases or `gta6-mods.fr`:
-
-```powershell
 powershell -ExecutionPolicy Bypass -File scripts/package_release.ps1 -Version "1.0.0"
 ```
 
