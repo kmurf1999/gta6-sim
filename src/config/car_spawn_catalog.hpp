@@ -35,7 +35,7 @@ inline constexpr const char* kSpawnCategoryNames[5] = {
 static_assert(static_cast<std::size_t>(SpawnCategory::Count) == std::size(kSpawnCategoryNames),
               "kSpawnCategoryNames must match SpawnCategory::Count");
 
-// Curated 26-car GTA VI 1.0.2.1 roster across 5 categories.
+// Curated 27-car GTA VI 1.0.2.1 roster (+ conditional add-ons) across 5 categories.
 // Every entry has a matching tuned TOML profile at configs/cars/0x<16-hex-lowercase>.toml
 // and a 64-bit model hash verified against the 1.0.2.1 vehicle catalog.
 inline constexpr SpawnCarDef kSpawnCarCatalog[] = {
@@ -47,7 +47,8 @@ inline constexpr SpawnCarDef kSpawnCarCatalog[] = {
     {0x98616824B640027AULL, "thrax", "Truffade Thrax", "MR W16 AWD", SpawnCategory::Super},
     {0x4148BF1BE9A38AE3ULL, "r8", "Audi R8 V10 Performance", "MR NA V10 AWD [Add-On]", SpawnCategory::Super, true},
 
-    // Category 1 — SPORTS (6 stock cars + conditional add-ons, inheriting sports_modern)
+    // Category 1 — SPORTS (7 stock cars + conditional add-ons, inheriting sports_modern)
+    {0xCECE28CC3ED61D3EULL, "spritz", "Benefactor Spritz (MX-5)", "FE 2.0L I4 Roadster", SpawnCategory::Sports},
     {0xEAAF21F38026627DULL, "coquette", "Invetero Coquette", "FE 6.2L V8 RWD", SpawnCategory::Sports},
     {0x321B763D05866BADULL, "cypher", "Ubermacht Cypher", "FE TT-I6 RWD", SpawnCategory::Sports},
     {0x4892BE1F9E76DE37ULL, "banshee", "Bravado Banshee", "8.4L V10 RWD", SpawnCategory::Sports},
@@ -127,11 +128,11 @@ static_assert(kSpawnCarCount <= 64U, "installed_addon_mask supports up to 64 cat
     return nullptr;
 }
 
-static_assert(kSpawnCarCount == 28U, "Expected 26 stock + 2 conditional add-on spawn cars");
+static_assert(kSpawnCarCount == 29U, "Expected 27 stock + 2 conditional add-on spawn cars");
 static_assert(count_cars_in_category(SpawnCategory::Super, 0ULL) == 5U, "Super stock count mismatch");
 static_assert(count_cars_in_category(SpawnCategory::Super, ~0ULL) == 6U, "Super + add-on count mismatch");
-static_assert(count_cars_in_category(SpawnCategory::Sports, 0ULL) == 6U, "Sports stock count mismatch");
-static_assert(count_cars_in_category(SpawnCategory::Sports, ~0ULL) == 7U, "Sports + add-on count mismatch");
+static_assert(count_cars_in_category(SpawnCategory::Sports, 0ULL) == 7U, "Sports stock count mismatch");
+static_assert(count_cars_in_category(SpawnCategory::Sports, ~0ULL) == 8U, "Sports + add-on count mismatch");
 static_assert(count_cars_in_category(SpawnCategory::Muscle, 0ULL) == 5U, "Muscle count mismatch");
 static_assert(count_cars_in_category(SpawnCategory::Classics, 0ULL) == 5U, "Classics count mismatch");
 static_assert(count_cars_in_category(SpawnCategory::RallySuv, 0ULL) == 5U, "RallySuv count mismatch");
