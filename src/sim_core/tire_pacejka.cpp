@@ -61,11 +61,19 @@ TireOutput PacejkaTireModel::evaluate(const config::TiresConfig& tire_cfg,
         if (arg <= kHalfPi) {
             return f_peak * std::sin(arg);
         }
-        // Smooth C1 rolloff from f_peak down to f_slide (zero slope at arg == pi/2).
-        const float span = std::max(0.6f * (c_shape - 1.0f) * kHalfPi, 0.15f);
-        const float u = std::clamp((arg - kHalfPi) / span, 0.0f, 1.0f);
+        // Realistic post-peak washout rolloff: reaches f_slide cleanly by ~15-18 deg slip angle
+        // (punishing abrupt wheel-yanking with genuine front washout) and gently decays to 0.88*f_slide
+        // under extreme >22 deg plowing scrub.
+        const float span = std::max(0.32f * (c_shape - 1.0f) * kHalfPi, 0.12f);
+        const float excess = arg - kHalfPi;
+        const float u = std::clamp(excess / span, 0.0f, 1.0f);
         const float smooth = u * u * (3.0f - 2.0f * u);
-        return math::lerp(f_peak, std::min(f_peak, f_slide), smooth);
+        const float base_drop = math::lerp(f_peak, std::min(f_peak, f_slide), smooth);
+        if (excess <= span) {
+            return base_drop;
+        }
+        const float deep_u = std::clamp((excess - span) / std::max(span, 0.12f), 0.0f, 1.0f);
+        return math::lerp(base_drop, std::min(f_peak, f_slide) * 0.88f, deep_u);
     };
 
     const float abs_kappa = std::abs(kappa);
