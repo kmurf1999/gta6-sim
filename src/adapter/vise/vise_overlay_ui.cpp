@@ -957,7 +957,7 @@ void draw_driving_hud(const ::vise_draw_api_v1* draw, const DrivingHudState& st)
 }
 
 // =============================================================================
-// 1. Unified 4-Tab Mod Menu (F10)
+// 1. Unified 4-Tab Mod Menu (F4)
 // =============================================================================
 void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) noexcept {
     if (!draw_api_valid(draw) || !state.open) {
@@ -1502,8 +1502,8 @@ void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) no
             kPx + 0.5f * kPw,
             footer_y + 9.0f,
             is_spawner_tab
-                ? "[Q/E] Tab   [Left/Right] Category   [Up/Down] Car   [Enter/1-9] Spawn   [F10/Esc] Close"
-                : "[Q/E] Tab   [Up/Down] Select   [Left/Right] Adjust   [A] Auto-FFB   [S] Save   [F10] Close",
+                ? "[Q/E] Tab   [Left/Right] Category   [Up/Down] Car   [Enter/1-9] Spawn   [F4/Esc] Close"
+                : "[Q/E] Tab   [Up/Down] Select   [Left/Right] Adjust   [A] Auto-FFB   [S] Save   [F4] Close",
             11.2f,
             VISE_TEXT_WEIGHT_REGULAR,
             kColTextMuted,

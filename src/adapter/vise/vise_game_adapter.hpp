@@ -151,6 +151,8 @@ public:
     bool request_restock_bombs_zombix() noexcept;
     bool request_sniper_parachute_jet() noexcept;
     bool request_airport_jet() noexcept;
+    bool request_heli_kit() noexcept;
+    bool force_third_person_once() noexcept;
     [[nodiscard]] bool is_model_in_cdimage(std::uint64_t model_hash64) const noexcept;
     void set_wheel_aux_controls(bool horn,
                                 bool lights,
@@ -219,6 +221,7 @@ private:
     void poll_pending_restock() noexcept;
     void poll_pending_sniper_jet() noexcept;
     void poll_pending_airport_jet() noexcept;
+    void poll_pending_heli_kit() noexcept;
 
     const void* api_ = nullptr;
     std::uintptr_t module_base_ = 0;
@@ -326,6 +329,11 @@ private:
     std::uint8_t airport_tp_phase_ = 0U;
     std::uint32_t airport_tp_ticks_ = 0U;
     float airport_tp_ground_z_ = 9.5f;
+
+    // One-shot fast helicopter + parachute + meds + snap gun state machine.
+    bool heli_kit_active_ = false;
+    std::uint8_t heli_kit_phase_ = 0U;
+    std::uint32_t heli_kit_ticks_ = 0U;
 
     struct ToastBannerState {
         char text[96]{};

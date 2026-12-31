@@ -2150,6 +2150,9 @@ void ViseGameAdapter::shutdown() noexcept {
     airport_tp_active_ = false;
     airport_tp_phase_ = 0U;
     airport_tp_ticks_ = 0U;
+    heli_kit_active_ = false;
+    heli_kit_phase_ = 0U;
+    heli_kit_ticks_ = 0U;
     caps_ = AdapterCaps::None;
     max_mode_ = PhysicsMode::ShadowTelemetry;
     pe_verified_ = false;
@@ -2212,6 +2215,9 @@ void ViseGameAdapter::begin_tick(double dt_s,
     }
     if (airport_tp_active_) {
         poll_pending_airport_jet();
+    }
+    if (heli_kit_active_) {
+        poll_pending_heli_kit();
     }
 
     auto teardown_on_exit = [&]() noexcept {
@@ -4182,6 +4188,135 @@ void ViseGameAdapter::poll_pending_airport_jet() noexcept {
         update_toast_banner("Welcome to VCIA Runway — P-996 LAZER Ready!");
         airport_tp_active_ = false;
     }
+}
+
+bool ViseGameAdapter::request_heli_kit() noexcept {
+    if (!initialized_.load(std::memory_order_acquire) || !natives_supported_) {
+        return false;
+    }
+    heli_kit_active_ = true;
+    heli_kit_phase_ = 0U;
+    heli_kit_ticks_ = 0U;
+    log(LogLevel::Info,
+        "Queued one-time Buckingham Volatus heli + Parachute + Snap Gun + Meds care package.");
+    return true;
+}
+
+void ViseGameAdapter::poll_pending_heli_kit() noexcept {
+    if (!heli_kit_active_) {
+        return;
+    }
+    const vise_host_api_v1* host_raw = as_host_api(api_);
+    if (host_raw == nullptr) {
+        heli_kit_active_ = false;
+        return;
+    }
+    const ::vise::Host host(host_raw);
+    const ::vise::game::NativeInvoker inv(host);
+    if (!inv.ready()) {
+        return;
+    }
+    const auto ped = ::vise::game::Player::local(inv).ped();
+    if (!ped.valid() || !ped.exists()) {
+        return;
+    }
+    const ::vise::NativeHandle ped_h = ped.handle();
+
+    constexpr std::uint64_t kVolatusHeliHash64 = 0xD1AC77F0E14DBC67ULL; // Buckingham Volatus
+    constexpr std::uint32_t kParachuteHash = 0x02874CE7U;               // tool_parachute_backpack
+    constexpr std::uint32_t kSnapGunHash = 0xEE916660U;                 // tool_snap_gun
+    constexpr std::uint32_t kTraumaKitHash = 0x5D2BDB2EU;               // consumable_pocket_trauma_kit_001
+    constexpr std::uint32_t kFirstAidHash = 0xD2801C3FU;                // consumable_pocket_first_aid_kit_001
+    constexpr std::uint32_t kZombixHash = 0x2D06662EU;                  // consumable_pocket_pills_001
+    constexpr std::uint32_t kAdrenalineHash = 0x11B52F05U;              // consumable_pocket_bullshark_001
+
+    ++heli_kit_ticks_;
+
+    if (heli_kit_phase_ == 0U) {
+        const bool heli_ok = request_spawn_vehicle(kVolatusHeliHash64, "Buckingham Volatus");
+        const auto r_chute = ::vise::spawn::give_item_to_ped(host, ped_h, kParachuteHash, 1, 3);
+        const auto r_snap = ::vise::spawn::give_item_to_ped(host, ped_h, kSnapGunHash, 1, 3);
+        const auto r_trauma = ::vise::spawn::give_item_to_ped(host, ped_h, kTraumaKitHash, 5, 3);
+        const auto r_aid = ::vise::spawn::give_item_to_ped(host, ped_h, kFirstAidHash, 5, 3);
+        const auto r_zombix = ::vise::spawn::give_item_to_ped(host, ped_h, kZombixHash, 5, 3);
+        const auto r_adren = ::vise::spawn::give_item_to_ped(host, ped_h, kAdrenalineHash, 3, 3);
+        char msg[224]{};
+        std::snprintf(msg,
+                      sizeof(msg),
+                      "HeliKit [1/2] volatus=%d chute=%d snap_gun=%d trauma=%d first_aid=%d zombix=%d adren=%d",
+                      heli_ok ? 1 : 0,
+                      (r_chute.has_value() && *r_chute) ? 1 : 0,
+                      (r_snap.has_value() && *r_snap) ? 1 : 0,
+                      (r_trauma.has_value() && *r_trauma) ? 1 : 0,
+                      (r_aid.has_value() && *r_aid) ? 1 : 0,
+                      (r_zombix.has_value() && *r_zombix) ? 1 : 0,
+                      (r_adren.has_value() && *r_adren) ? 1 : 0);
+        log(LogLevel::Info, msg);
+        heli_kit_phase_ = 1U;
+        heli_kit_ticks_ = 0U;
+        return;
+    }
+
+    if (heli_kit_phase_ == 1U) {
+        if (heli_kit_ticks_ < 15U) {
+            return;
+        }
+        const ::vise::game::Inventory inv_api(inv);
+        const std::int32_t inv_id = inv_api.get_inventory_id_from_ped(ped_h);
+        struct MedTarget {
+            const char* name;
+            std::uint32_t hash;
+            std::int64_t qty;
+        };
+        static constexpr MedTarget kMeds[] = {
+            {"Trauma Kit", kTraumaKitHash, 10},
+            {"First Aid Kit", kFirstAidHash, 10},
+            {"Zombix", kZombixHash, 25},
+            {"Adrenaline", kAdrenalineHash, 5},
+        };
+        for (const auto& m : kMeds) {
+            std::int64_t before = -1;
+            std::int64_t after = -1;
+            const bool ok = set_inventory_item_quantity_direct(
+                module_base_, inv_id, m.hash, m.qty, before, after);
+            char mbuf[160]{};
+            std::snprintf(mbuf,
+                          sizeof(mbuf),
+                          "HeliKit [2/2] %s (0x%08X): ok=%d %lld -> %lld",
+                          m.name,
+                          static_cast<unsigned>(m.hash),
+                          ok ? 1 : 0,
+                          static_cast<long long>(before),
+                          static_cast<long long>(after));
+            log(ok ? LogLevel::Info : LogLevel::Warn, mbuf);
+        }
+        update_toast_banner("Spawned Volatus Heli + Parachute + Snap Gun + Meds!");
+        heli_kit_active_ = false;
+    }
+}
+
+bool ViseGameAdapter::force_third_person_once() noexcept {
+    if (!initialized_.load(std::memory_order_acquire) || !natives_supported_) {
+        return false;
+    }
+    const vise_host_api_v1* host_raw = as_host_api(api_);
+    if (host_raw == nullptr) {
+        return false;
+    }
+    const ::vise::game::NativeInvoker inv(host_raw);
+    if (!inv.ready()) {
+        return false;
+    }
+    const bool before = inv.call<bool>(
+        ::vise::natives::CAMERA::IS_FIRST_PERSON_CAMERA_ACTIVE, false, false, false);
+    (void)inv.invoke_void(::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
+    char msg[128]{};
+    std::snprintf(msg,
+                  sizeof(msg),
+                  "One-shot third_person executed (was_fpv=%d -> cleared native FP latch).",
+                  before ? 1 : 0);
+    log(LogLevel::Info, msg);
+    return true;
 }
 
 bool ViseGameAdapter::is_model_in_cdimage(std::uint64_t model_hash64) const noexcept {
