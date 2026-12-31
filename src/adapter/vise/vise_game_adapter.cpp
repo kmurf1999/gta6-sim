@@ -1004,7 +1004,8 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
 
     // Zero-sum static weight-bias alignment (matches configured real-car F/R weight distribution
     // even when GTA VI's native chassis differs, e.g. Comet S2 46/54 vs real 911 GT3 RS 40/60)
-    // plus smoothed longitudinal squat/dive weight transfer supplement (~9% axle shift per 1g).
+    // plus accel-only launch squat supplement (GTA VI's native suspension already dives under
+    // braking, so applying negative transfer here would double-count dive and starve rear grip).
     if (wi == 0U) {
         const float fx_sum = g_m3_tel_scratch.app_fx_n[0] + g_m3_tel_scratch.app_fx_n[1] +
                              g_m3_tel_scratch.app_fx_n[2] + g_m3_tel_scratch.app_fx_n[3];
@@ -1019,11 +1020,11 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
         0.5f * static_total_fz * (is_front ? cfg_front_frac : (1.0f - cfg_front_frac));
     const float bias_delta_fz = math::clamp(
         target_static_corner - static_fz_corner, -0.25f * static_fz_corner, 0.25f * static_fz_corner);
-    // +long_g_ema (accel) shifts load rearward (+rear, -front); -long_g_ema (braking) shifts forward.
+    const float squat_g = std::max(g_m3_long_g_ema, 0.0f);
     const float xfer_corner_fz =
-        (is_front ? -1.0f : 1.0f) * (0.048f * static_total_fz * g_m3_long_g_ema);
+        (is_front ? -1.0f : 1.0f) * (0.048f * static_total_fz * squat_g);
     const float fz_balanced =
-        (fz_n > 200.0f) ? math::clamp(fz_n + bias_delta_fz + xfer_corner_fz, 0.30f * fz_n, 1.85f * fz_n)
+        (fz_n > 200.0f) ? math::clamp(fz_n + bias_delta_fz + xfer_corner_fz, 0.35f * fz_n, 1.85f * fz_n)
                         : fz_n;
 
     // Mode 3 virtual aero downforce (increases effective tire contact load & peak force at speed).
@@ -1242,20 +1243,26 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
         sum_fy += last_out.fy_lat_n;
 
         if (closed_loop_long) {
-            // Stateful peak-holding racing-ABS modulator (tracks Pacejka ~12.5-15% peak slip
-            // with proportional bleed and brisk +15/s pressure recovery for full 1.5-1.7g decel).
+            // Stateful peak-holding racing-ABS + Bosch-style Rear EBD / Select-Low stability:
+            //  - Front wheels track Pacejka peak (~12.5-13% slip) for maximum stopping power.
+            //  - Rear wheels target tighter slip (<= 9.5%) and couple pressure via Select-Low
+            //    (min of RL/RR) so bumps or downshift engine braking never collapse rear lateral
+            //    grip or inject left-right braking yaw torque during straight-line stops.
             float t_brk = t_brake_base;
             if (params.brakes.abs_enabled && t_brake_base > 10.0f && v_long > 3.0f) {
-                const float target_slip = std::max(params.brakes.abs_slip_target, 0.125f);
+                const float front_target = std::max(params.brakes.abs_slip_target, 0.125f);
+                const float target_slip = is_front ? front_target : std::min(front_target, 0.095f);
                 const float slip_mag = (last_out.slip_ratio < 0.0f) ? -last_out.slip_ratio : 0.0f;
                 if (slip_mag > target_slip) {
                     const float over = std::min((slip_mag - target_slip) * 6.0f + 0.25f, 3.0f);
                     g_m3_abs_mod[wi] =
-                        std::max(0.18f, g_m3_abs_mod[wi] * std::exp(-34.0f * over * sub_dt));
+                        std::max(0.15f, g_m3_abs_mod[wi] * std::exp(-34.0f * over * sub_dt));
                 } else if (slip_mag < target_slip * 0.92f) {
                     g_m3_abs_mod[wi] = std::min(1.0f, g_m3_abs_mod[wi] + 15.0f * sub_dt);
                 }
-                t_brk = t_brake_base * g_m3_abs_mod[wi];
+                const float eff_abs_mod =
+                    is_front ? g_m3_abs_mod[wi] : std::min(g_m3_abs_mod[2], g_m3_abs_mod[3]);
+                t_brk = t_brake_base * eff_abs_mod;
             } else {
                 g_m3_abs_mod[wi] = 1.0f;
             }
