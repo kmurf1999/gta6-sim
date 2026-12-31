@@ -338,8 +338,10 @@ void VISE_CALL on_key_callback(void* user,
     case VK_HOME:
         bit = kKeyToggleDevStrip;
         break;
-    case VK_F10:
-        bit = kKeyToggleModMenu;
+    case VK_F4:
+        if ((modifiers & VISE_KEY_MOD_ALT) == 0U) {
+            bit = kKeyToggleModMenu;
+        }
         break;
     default:
         break;
@@ -1166,6 +1168,14 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
                     if (st->adapter.request_airport_jet()) {
                         set_banner(*st, "Teleporting to VCIA Airport Runway...");
                     }
+                } else if (verb == "heli_kit") {
+                    if (st->adapter.request_heli_kit()) {
+                        set_banner(*st, "Spawning Volatus Heli, Parachute, Snap Gun & Meds...");
+                    }
+                } else if (verb == "third_person") {
+                    if (st->adapter.force_third_person_once()) {
+                        set_banner(*st, "Cleared native First-Person camera latch");
+                    }
                 }
             }
         }
@@ -1799,7 +1809,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
 
     raw_state->adapter.log(
         gta6sim::adapter::LogLevel::Info,
-        "gta6-sim loaded (F10=Mod Menu, Home=DevStrip).");
+        "gta6-sim loaded (F4=Mod Menu, Home=DevStrip).");
     return VISE_OK;
 }
 

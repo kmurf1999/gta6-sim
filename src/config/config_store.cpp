@@ -742,7 +742,7 @@ bool save_car_setup_overrides(const fs::path& config_root,
 
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(4);
-    oss << "# Per-car live setup saved from APEX VI (F10 -> Car Setup).\n\n";
+    oss << "# Per-car live setup saved from APEX VI (F4 -> Car Setup).\n\n";
     oss << "[setup]\n";
     oss << "brake_bias_delta = " << clean.brake_bias_delta << "\n";
     oss << "abs_mode = " << static_cast<int>(clean.abs_mode) << "\n";

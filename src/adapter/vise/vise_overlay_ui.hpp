@@ -8,7 +8,7 @@ struct vise_draw_api_v1;
 namespace gta6sim::adapter::vise {
 
 // -----------------------------------------------------------------------------
-// Unified 4-Tab iRacing-Style Mod Menu State (F10) — Zero Debug Telemetry!
+// Unified 4-Tab iRacing-Style Mod Menu State (F4) — Zero Debug Telemetry!
 // -----------------------------------------------------------------------------
 struct ModMenuState {
     static constexpr std::uint8_t kTabCarSetup = 0U;
