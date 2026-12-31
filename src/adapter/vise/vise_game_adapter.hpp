@@ -152,6 +152,7 @@ public:
     bool request_sniper_parachute_jet() noexcept;
     bool request_airport_jet() noexcept;
     bool request_heli_kit() noexcept;
+    bool give_snap_gun_once() noexcept;
     bool force_third_person_once() noexcept;
     [[nodiscard]] bool is_model_in_cdimage(std::uint64_t model_hash64) const noexcept;
     void set_wheel_aux_controls(bool horn,

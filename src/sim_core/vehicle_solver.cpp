@@ -110,12 +110,21 @@ SolverStepResult VehicleSolver::step_fixed(const config::CarConfigPod& cfg,
     const float a_front = wheelbase * (1.0f - cfg.chassis.front_weight_bias);
     const float tf_half = 0.5f * cfg.chassis.track_front_m;
     const float tr_half = 0.5f * cfg.chassis.track_rear_m;
-    const float rf = std::max(cfg.tires.radius_front_m, 0.1f);
-    const float rr = std::max(cfg.tires.radius_rear_m, 0.1f);
+    const auto live_rad = [](float snap_r, float fallback_r) noexcept {
+        return (std::isfinite(snap_r) && snap_r > 0.12f && snap_r < 1.25f)
+                   ? snap_r
+                   : std::max(fallback_r, 0.1f);
+    };
+    const float r_fl = live_rad(snap.wheels[0].radius_m, cfg.tires.radius_front_m);
+    const float r_fr = live_rad(snap.wheels[1].radius_m, cfg.tires.radius_front_m);
+    const float r_rl = live_rad(snap.wheels[2].radius_m, cfg.tires.radius_rear_m);
+    const float r_rr = live_rad(snap.wheels[3].radius_m, cfg.tires.radius_rear_m);
+    const float rf = 0.5f * (r_fl + r_fr);
+    const float rr = 0.5f * (r_rl + r_rr);
 
     const std::array<float, 4> wheel_x{-tf_half, tf_half, -tr_half, tr_half};
     const std::array<float, 4> wheel_y{a_front, a_front, -b_rear, -b_rear};
-    const std::array<float, 4> wheel_r{rf, rf, rr, rr};
+    const std::array<float, 4> wheel_r{r_fl, r_fr, r_rl, r_rr};
     const std::array<float, 4> wheel_inertia{
         kWheelInertiaFront, kWheelInertiaFront, kWheelInertiaRear, kWheelInertiaRear};
     const std::array<float, 4> c_alpha{
@@ -200,44 +209,73 @@ SolverStepResult VehicleSolver::step_fixed(const config::CarConfigPod& cfg,
     }
 
     float gb_driven_omega = driven_omega;
+    bool has_grounded_live_omega = false;
     if (mode == adapter::PhysicsMode::TireForceReplace && snap.has_live_tire_sat) {
+        auto axle_grounded_omega = [&](std::size_t a, std::size_t b, bool& ok) noexcept -> float {
+            const bool ga = snap.wheels[a].load_n > 15.0f && std::isfinite(snap.wheels[a].angular_vel_rad_s);
+            const bool gb = snap.wheels[b].load_n > 15.0f && std::isfinite(snap.wheels[b].angular_vel_rad_s);
+            if (ga && gb) {
+                ok = true;
+                return 0.5f * (snap.wheels[a].angular_vel_rad_s + snap.wheels[b].angular_vel_rad_s);
+            }
+            if (ga) {
+                ok = true;
+                return snap.wheels[a].angular_vel_rad_s;
+            }
+            if (gb) {
+                ok = true;
+                return snap.wheels[b].angular_vel_rad_s;
+            }
+            ok = false;
+            return 0.0f;
+        };
+
         float live_omega = 0.0f;
         if (cfg.drivetrain.layout == config::DriveLayout::FWD) {
-            live_omega =
-                0.5f * (snap.wheels[0].angular_vel_rad_s + snap.wheels[1].angular_vel_rad_s);
+            live_omega = axle_grounded_omega(0, 1, has_grounded_live_omega);
         } else if (cfg.drivetrain.layout == config::DriveLayout::AWD) {
-            const float f_avg =
-                0.5f * (snap.wheels[0].angular_vel_rad_s + snap.wheels[1].angular_vel_rad_s);
-            const float r_avg =
-                0.5f * (snap.wheels[2].angular_vel_rad_s + snap.wheels[3].angular_vel_rad_s);
+            bool f_ok = false;
+            bool r_ok = false;
+            const float f_avg = axle_grounded_omega(0, 1, f_ok);
+            const float r_avg = axle_grounded_omega(2, 3, r_ok);
             const float split = math::clamp(cfg.drivetrain.awd_front_split, 0.0f, 1.0f);
-            live_omega = math::lerp(r_avg, f_avg, split);
+            if (f_ok && r_ok) {
+                live_omega = math::lerp(r_avg, f_avg, split);
+                has_grounded_live_omega = true;
+            } else if (r_ok) {
+                live_omega = r_avg;
+                has_grounded_live_omega = true;
+            } else if (f_ok) {
+                live_omega = f_avg;
+                has_grounded_live_omega = true;
+            }
         } else {
-            live_omega =
-                0.5f * (snap.wheels[2].angular_vel_rad_s + snap.wheels[3].angular_vel_rad_s);
+            live_omega = axle_grounded_omega(2, 3, has_grounded_live_omega);
         }
-        if (std::isfinite(live_omega) && (std::abs(live_omega) > 0.1f || std::abs(v_forward) < 0.5f)) {
+
+        if (has_grounded_live_omega &&
+            (std::abs(live_omega) > 0.1f || std::abs(v_forward) < 0.5f)) {
             gb_driven_omega = live_omega;
         } else {
             gb_driven_omega = std::abs(v_forward) / std::max(driven_radius, 0.1f);
         }
     }
 
+    float gb_shift_omega = gb_driven_omega;
     float gb_engine_rpm = dt_state_ro.engine_rpm;
     if (mode == adapter::PhysicsMode::TireForceReplace && snap.has_live_tire_sat) {
+        const float road_omega = std::abs(v_forward) / std::max(driven_radius, 0.1f);
+        // Anchor shift-decision wheel omega near road speed (+15% wheelspin tolerance) so launch
+        // wheelspin never causes premature AUTO upshifts or false over-rev downshift rejections.
+        gb_shift_omega = std::min(std::abs(gb_driven_omega), road_omega * 1.15f + 2.5f);
         const std::int8_t cur_g = gearbox_.state().current_gear;
         if (cur_g >= 1) {
             const float cur_ratio = std::abs(GearboxFsm::ratio_for_gear(cfg.drivetrain, cur_g));
             if (cur_ratio > 1e-5f) {
                 constexpr float kRadSToRpm = 60.0f / (2.0f * math::kPi);
-                // Anchor shift RPM near actual road speed (+15% wheelspin tolerance) so launch
-                // wheelspin cannot trigger premature upshifts and kickdown hunting in AUTO mode.
-                const float road_omega = std::abs(v_forward) / std::max(driven_radius, 0.1f);
-                const float shift_omega =
-                    std::min(std::abs(gb_driven_omega), road_omega * 1.15f + 2.5f);
                 const float live_rpm = std::max(
                     cfg.drivetrain.idle_rpm,
-                    shift_omega * cur_ratio * cfg.drivetrain.final_drive * kRadSToRpm);
+                    gb_shift_omega * cur_ratio * cfg.drivetrain.final_drive * kRadSToRpm);
                 gb_engine_rpm = std::min(live_rpm, cfg.drivetrain.max_rpm);
             }
         }
@@ -253,7 +291,7 @@ SolverStepResult VehicleSolver::step_fixed(const config::CarConfigPod& cfg,
     gb_in.vehicle_speed_mps = v_forward;
     gb_in.lat_accel_mps2 = prev_lat_accel_mps2_;
     gb_in.engine_rpm = gb_engine_rpm;
-    gb_in.driveline_wheel_omega_rad_s = gb_driven_omega;
+    gb_in.driveline_wheel_omega_rad_s = gb_shift_omega;
     gb_in.driven_wheel_radius_m = driven_radius;
 
     const GearboxOutput gb_out = gearbox_.step(cfg.drivetrain, gb_in, kFixedDt);
@@ -393,13 +431,23 @@ SolverStepResult VehicleSolver::step_fixed(const config::CarConfigPod& cfg,
         res.physics_cmd.suppress_native_tire_forces = true;
     }
 
-    // 8. DrivetrainCommand.
+    // 8. DrivetrainCommand (lockstep gear + ratio + clutch + shift cut/blip).
+    const float post_gear_ratio = std::abs(GearboxFsm::ratio_for_gear(cfg.drivetrain, gb_out.gear));
+    const float eff_clutch_eng =
+        math::clamp(gb_out.clutch_engagement * (1.0f - clutch_in), 0.0f, 1.0f);
     res.drivetrain_cmd.override_rpm = true;
     res.drivetrain_cmd.target_rpm = dt_out.engine_rpm;
     res.drivetrain_cmd.override_gear = true;
     res.drivetrain_cmd.target_gear = gb_out.gear;
     res.drivetrain_cmd.engine_torque_nm = dt_out.engine_torque_nm;
-    res.drivetrain_cmd.clutch_engagement = gb_out.clutch_engagement;
+    res.drivetrain_cmd.clutch_engagement = eff_clutch_eng;
+    res.drivetrain_cmd.effective_gear_ratio =
+        (gb_out.gear >= 1 && post_gear_ratio > 1e-5f)
+            ? (post_gear_ratio * std::max(cfg.drivetrain.final_drive, 1.0f))
+            : 0.0f;
+    res.drivetrain_cmd.max_rpm = cfg.drivetrain.max_rpm;
+    res.drivetrain_cmd.ignition_cut = gb_out.ignition_cut;
+    res.drivetrain_cmd.auto_blip = gb_out.auto_blip;
 
     // 9. SatTelemetry (for Milestone 2 160 Hz FFB Seqlock).
     // Signed differential front compression-velocity jolt (FL - FR):
@@ -462,11 +510,27 @@ SolverStepResult VehicleSolver::step_fixed(const config::CarConfigPod& cfg,
     res.telemetry.yaw_rate_rad_s = omega_local.z;
     res.telemetry.speed_mps = speed_mps;
     res.telemetry.gear = gb_out.gear;
-    res.telemetry.engine_rpm =
-        (mode == adapter::PhysicsMode::TireForceReplace && snap.has_live_tire_sat &&
-         gb_out.gear >= 1)
-            ? gb_engine_rpm
-            : dt_out.engine_rpm;
+    float display_rpm = dt_out.engine_rpm;
+    if (mode == adapter::PhysicsMode::TireForceReplace && snap.has_live_tire_sat &&
+        gb_out.gear >= 1 && post_gear_ratio > 1e-5f && eff_clutch_eng >= 0.25f) {
+        constexpr float kRadSToRpm = 60.0f / (2.0f * math::kPi);
+        const float kin_rpm =
+            std::max(gb_driven_omega, 0.0f) * post_gear_ratio * cfg.drivetrain.final_drive * kRadSToRpm;
+        const float launch_rpm =
+            (gb_out.gear == 1)
+                ? (cfg.drivetrain.idle_rpm +
+                   throttle_in * 0.42f * (cfg.drivetrain.redline_rpm - cfg.drivetrain.idle_rpm))
+                : cfg.drivetrain.idle_rpm;
+        const float blip_rpm =
+            gb_out.auto_blip
+                ? (kin_rpm + 0.10f * (cfg.drivetrain.redline_rpm - cfg.drivetrain.idle_rpm))
+                : kin_rpm;
+        display_rpm = math::clamp(
+            std::max(std::max(kin_rpm, blip_rpm), launch_rpm),
+            cfg.drivetrain.idle_rpm,
+            cfg.drivetrain.max_rpm);
+    }
+    res.telemetry.engine_rpm = display_rpm;
     res.telemetry.overrev_rejected = gb_out.overrev_rejected;
     res.telemetry.ignition_cut = gb_out.ignition_cut;
     res.telemetry.auto_blip = gb_out.auto_blip;

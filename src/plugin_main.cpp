@@ -93,6 +93,7 @@ struct PluginState {
     std::atomic<std::uint8_t> mod_menu_tab_atomic{0U};
     std::uint64_t active_model_hash64 = 0ULL;
     std::uint32_t active_vehicle_class = 0xFFFFFFFFU;
+    std::uint32_t last_vehicle_entity_id = 0U;
     std::uint32_t handling_applied_veh_id = 0U;
     bool handling_applied_mode2 = false;
     bool setup_dirty = true;
@@ -1031,6 +1032,10 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
     if (live_snap.in_vehicle) {
         const std::uint64_t mh64 = st->adapter.last_model_hash64();
         const std::uint32_t vc = st->adapter.last_vehicle_class();
+        const bool entered_new_entity =
+            (live_snap.vehicle_entity_id != 0U &&
+             live_snap.vehicle_entity_id != st->last_vehicle_entity_id);
+        bool did_controller_reset = false;
         if (mh64 != st->active_model_hash64 || vc != st->active_vehicle_class) {
             st->active_model_hash64 = mh64;
             st->active_vehicle_class = vc;
@@ -1052,6 +1057,7 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
                     st->effective_car_cfg =
                         gta6sim::config::apply_live_setup(st->hot_reload.active(), st->live_setup);
                     st->controller->reset(live_snap.speed_mps, 1);
+                    did_controller_reset = true;
                     char log_buf[192]{};
                     std::snprintf(log_buf,
                                   sizeof(log_buf),
@@ -1067,6 +1073,12 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
             } else if (loaded_saved_setup) {
                 st->effective_car_cfg =
                     gta6sim::config::apply_live_setup(st->hot_reload.active(), st->live_setup);
+            }
+        }
+        if (entered_new_entity) {
+            st->last_vehicle_entity_id = live_snap.vehicle_entity_id;
+            if (!did_controller_reset) {
+                st->controller->reset(live_snap.speed_mps, 1);
             }
         }
 
@@ -1096,12 +1108,15 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
             st->handling_applied_mode2 = false;
             st->handling_applied_veh_id = 0U;
         }
-    } else if (st->handling_applied_mode2) {
-        gta6sim::adapter::HandlingOverride ov{};
-        ov.enabled = false;
-        (void)st->adapter.apply_handling_override(ov);
-        st->handling_applied_mode2 = false;
-        st->handling_applied_veh_id = 0U;
+    } else {
+        st->last_vehicle_entity_id = 0U;
+        if (st->handling_applied_mode2) {
+            gta6sim::adapter::HandlingOverride ov{};
+            ov.enabled = false;
+            (void)st->adapter.apply_handling_override(ov);
+            st->handling_applied_mode2 = false;
+            st->handling_applied_veh_id = 0U;
+        }
     }
 
     if ((++st->frame_counter & 63U) == 0U) {
@@ -1171,6 +1186,10 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
                 } else if (verb == "heli_kit") {
                     if (st->adapter.request_heli_kit()) {
                         set_banner(*st, "Spawning Volatus Heli, Parachute, Snap Gun & Meds...");
+                    }
+                } else if (verb == "snap_gun") {
+                    if (st->adapter.give_snap_gun_once()) {
+                        set_banner(*st, "Granted: Snap Gun (tool_snap_gun)");
                     }
                 } else if (verb == "third_person") {
                     if (st->adapter.force_third_person_once()) {
@@ -1262,11 +1281,11 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
     }
 
     // Update realistic per-gear idle lugging speed for sequential anti-7th-gear dead-stop guard.
+    // (Gear ratio & shift cut/blip are already published in lockstep inside submit_drivetrain().)
     {
         const auto& car = st->effective_car_cfg;
         const std::int8_t cur_g = st->controller->last_step().telemetry.gear;
         float idle_spd = 2.5f;
-        float sim_eff_ratio = 0.0f;
         if (cur_g >= 1 && car.drivetrain.gear_count > 0U) {
             const int max_g_idx = static_cast<int>(
                 std::min<std::size_t>(car.drivetrain.gear_count,
@@ -1275,35 +1294,61 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
                 static_cast<std::size_t>(std::clamp<int>(cur_g - 1, 0, max_g_idx));
             const float gr = std::max(car.drivetrain.gear_ratios[idx], 0.3f);
             const float fd = std::max(car.drivetrain.final_drive, 1.0f);
-            const float r_w = std::max(car.tires.radius_rear_m, 0.25f);
+            const auto live_r = [](float sr, float fb) noexcept {
+                return (std::isfinite(sr) && sr > 0.12f && sr < 1.25f) ? sr : std::max(fb, 0.25f);
+            };
+            const float rf = 0.5f * (live_r(live_snap.wheels[0].radius_m, car.tires.radius_front_m) +
+                                     live_r(live_snap.wheels[1].radius_m, car.tires.radius_front_m));
+            const float rr = 0.5f * (live_r(live_snap.wheels[2].radius_m, car.tires.radius_rear_m) +
+                                     live_r(live_snap.wheels[3].radius_m, car.tires.radius_rear_m));
+            float r_w = rr;
+            if (car.drivetrain.layout == gta6sim::config::DriveLayout::FWD) {
+                r_w = rf;
+            } else if (car.drivetrain.layout == gta6sim::config::DriveLayout::AWD) {
+                r_w = gta6sim::math::lerp(rr, rf, std::clamp(car.drivetrain.awd_front_split, 0.0f, 1.0f));
+            }
             const float idle_rad_s = car.drivetrain.idle_rpm * (2.0f * gta6sim::math::kPi / 60.0f);
             idle_spd = (idle_rad_s * r_w) / (gr * fd);
-            sim_eff_ratio = gr * fd;
         }
         st->adapter.set_gear_lugging_speed(idle_spd);
-        st->adapter.set_sim_gear_ratio_sync(sim_eff_ratio, car.drivetrain.max_rpm);
     }
 
-    // Feed unified sim RPM into Logitech wheel shift LEDs and procedural tire/surface DSP
-    // so HUD, 3D dash tachometer (via synced effective_ratio), and wheel LEDs match 1:1.
+    // Unified RPM / Redline / Max RPM single source of truth shared by Bottom-Right HUD,
+    // Home DevStrip, 3D dash tachometer sync, and Logitech wheel shift LEDs.
+    const auto& step_unified = st->controller->last_step();
+    const auto& car_unified = st->effective_car_cfg;
+    const bool mode3_rpm_live =
+        (st->ctrl_cfg.physics_mode == gta6sim::adapter::PhysicsMode::TireForceReplace) &&
+        driving_ok &&
+        std::isfinite(step_unified.telemetry.engine_rpm) &&
+        step_unified.telemetry.engine_rpm > 100.0f;
+    const float unified_rpm =
+        mode3_rpm_live
+            ? step_unified.telemetry.engine_rpm
+            : ((live_snap.engine_rpm > 100.0f) ? live_snap.engine_rpm
+                                               : step_unified.telemetry.engine_rpm);
+    const float unified_max_rpm =
+        mode3_rpm_live
+            ? car_unified.drivetrain.max_rpm
+            : ((live_snap.engine_redline_rpm > 1500.0f) ? live_snap.engine_redline_rpm
+                                                        : car_unified.drivetrain.max_rpm);
+    const float unified_red_rpm =
+        mode3_rpm_live
+            ? car_unified.drivetrain.redline_rpm
+            : ((live_snap.engine_redline_rpm > 1500.0f)
+                   ? (live_snap.engine_redline_rpm * 0.94f)
+                   : car_unified.drivetrain.redline_rpm);
+    const std::int8_t unified_gear =
+        (driving_ok || live_snap.current_gear == 0)
+            ? step_unified.telemetry.gear
+            : static_cast<std::int8_t>(live_snap.current_gear);
+
+    // Feed unified sim RPM into Logitech wheel shift LEDs and procedural tire/surface DSP.
     {
-        const auto& step = st->controller->last_step();
-        const auto& car = st->effective_car_cfg;
-        const bool mode3_rpm_live =
-            (st->ctrl_cfg.physics_mode == gta6sim::adapter::PhysicsMode::TireForceReplace) &&
-            std::isfinite(step.telemetry.engine_rpm) && step.telemetry.engine_rpm > 100.0f;
-        const float live_rpm = mode3_rpm_live
-                                   ? step.telemetry.engine_rpm
-                                   : ((live_snap.engine_rpm > 100.0f) ? live_snap.engine_rpm
-                                                                      : step.telemetry.engine_rpm);
-        const float live_red = mode3_rpm_live
-                                   ? car.drivetrain.redline_rpm
-                                   : ((live_snap.engine_redline_rpm > 1500.0f)
-                                          ? (live_snap.engine_redline_rpm * 0.94f)
-                                          : car.drivetrain.redline_rpm);
-        const float led_first = std::max(car.drivetrain.idle_rpm + 400.0f, live_red * 0.45f);
-        const float led_red = std::max(led_first + 800.0f, live_red * 0.96f);
-        st->wheel.set_rpm_led_target(live_rpm,
+        const float led_first =
+            std::max(car_unified.drivetrain.idle_rpm + 400.0f, unified_red_rpm * 0.45f);
+        const float led_red = std::max(led_first + 800.0f, unified_red_rpm * 0.96f);
+        st->wheel.set_rpm_led_target(unified_rpm,
                                      led_first,
                                      led_red,
                                      live_snap.in_vehicle && live_snap.is_player_driving &&
@@ -1319,8 +1364,8 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
                               "Logitech DirectInput Escape RPM LEDs: hr=0x%08X (%s) sim=%.0f/%.0f nat=%.0f/%.0f led=[%.0f..%.0f].",
                               static_cast<unsigned int>(lhr),
                               (lhr >= 0) ? "OK" : "unsupported",
-                              static_cast<double>(live_rpm),
-                              static_cast<double>(live_red),
+                              static_cast<double>(unified_rpm),
+                              static_cast<double>(unified_red_rpm),
                               static_cast<double>(live_snap.engine_rpm),
                               static_cast<double>(live_snap.engine_redline_rpm),
                               static_cast<double>(led_first),
@@ -1333,10 +1378,10 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
         a_in.active = live_snap.in_vehicle && live_snap.is_player_driving;
         a_in.master_volume = st->hw_cfg.tire_audio_volume;
         a_in.speed_mps = live_snap.speed_mps;
-        a_in.front_util = step.sat.front_friction_util;
-        a_in.rear_util = step.sat.rear_friction_util;
-        a_in.front_slip_rad = std::abs(step.sat.front_slip_angle_peak_rad);
-        a_in.rear_slip_rad = std::abs(step.sat.rear_slip_angle_peak_rad);
+        a_in.front_util = step_unified.sat.front_friction_util;
+        a_in.rear_util = step_unified.sat.rear_friction_util;
+        a_in.front_slip_rad = std::abs(step_unified.sat.front_slip_angle_peak_rad);
+        a_in.rear_slip_rad = std::abs(step_unified.sat.rear_slip_angle_peak_rad);
         a_in.offroad = st->adapter.last_offroad_factor();
         a_in.wet_factor = st->adapter.last_wet_factor();
         a_in.kerb_thump = st->adapter.last_kerb_thump();
@@ -1408,7 +1453,7 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
 
         const auto& step_tel = st->controller->last_step().telemetry;
         gta6sim::adapter::vise::DrivingHudState dh{};
-        dh.gear = step_tel.gear;
+        dh.gear = unified_gear;
         dh.sequential_mode =
             (st->ctrl_cfg.transmission_mode == gta6sim::sim::TransmissionMode::Sequential);
         dh.use_mph = st->live_setup.use_mph;
@@ -1420,9 +1465,9 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
         dh.show_dev_strip = st->ctrl_cfg.hud.show_dev_strip;
         dh.tc_level = st->live_setup.tc_level;
         dh.speed_mps = live_snap.speed_mps;
-        dh.engine_rpm = step_tel.engine_rpm;
-        dh.redline_rpm = st->effective_car_cfg.drivetrain.redline_rpm;
-        dh.max_rpm = st->effective_car_cfg.drivetrain.max_rpm;
+        dh.engine_rpm = unified_rpm;
+        dh.redline_rpm = unified_red_rpm;
+        dh.max_rpm = unified_max_rpm;
         dh.brake_bias_front = st->effective_car_cfg.brakes.bias_front;
         dh.steer_norm = steer_trace;
         dh.ffb_load_norm = std::clamp(std::abs(st->live_ffb_diag.final_torque_norm), 0.0f, 1.0f);

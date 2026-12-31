@@ -129,7 +129,9 @@ std::uint32_t SimController::step_physics(float dt_s) noexcept {
 
     if (substeps > 0U && driving_active) {
         (void)adapter_.submit_physics(last_step_.physics_cmd);
-        (void)adapter_.submit_drivetrain(last_step_.drivetrain_cmd);
+        if (ctrl_cfg_.physics_mode != adapter::PhysicsMode::ShadowTelemetry) {
+            (void)adapter_.submit_drivetrain(last_step_.drivetrain_cmd);
+        }
     } else if (!use_ext_ffb_diag_ && substeps == 0U && !ffb_active && last_ffb_cmd_.enabled) {
         input::FfbCommand ffb_cmd{};
         (void)ffb_.ingest_physics_sample(
@@ -195,12 +197,23 @@ void SimController::step_frame(float dt_s) noexcept {
     hud_in.redline_rpm = car_cfg.drivetrain.redline_rpm;
     hud_in.max_rpm = car_cfg.drivetrain.max_rpm;
     if (has_snap && snap.in_vehicle) {
-        if (std::isfinite(snap.engine_rpm) && snap.engine_rpm > 100.0f) {
-            hud_in.telemetry.engine_rpm = snap.engine_rpm;
-        }
-        if (std::isfinite(snap.engine_redline_rpm) && snap.engine_redline_rpm > 1500.0f) {
-            hud_in.max_rpm = snap.engine_redline_rpm;
-            hud_in.redline_rpm = snap.engine_redline_rpm * 0.94f;
+        hud_in.telemetry.speed_mps = snap.speed_mps;
+        const bool m3_sim_rpm =
+            (ctrl_cfg_.physics_mode == adapter::PhysicsMode::TireForceReplace) &&
+            driving_active &&
+            std::isfinite(last_step_.telemetry.engine_rpm) &&
+            last_step_.telemetry.engine_rpm > 100.0f;
+        if (!m3_sim_rpm) {
+            if (std::isfinite(snap.engine_rpm) && snap.engine_rpm > 100.0f) {
+                hud_in.telemetry.engine_rpm = snap.engine_rpm;
+            }
+            if (std::isfinite(snap.engine_redline_rpm) && snap.engine_redline_rpm > 1500.0f) {
+                hud_in.max_rpm = snap.engine_redline_rpm;
+                hud_in.redline_rpm = snap.engine_redline_rpm * 0.94f;
+            }
+            if (!driving_active && snap.current_gear != 0) {
+                hud_in.telemetry.gear = static_cast<std::int8_t>(snap.current_gear);
+            }
         }
     }
     hud_in.max_wheel_angle_deg =
