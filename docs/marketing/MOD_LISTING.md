@@ -53,7 +53,7 @@
   - Real-time 44.1 kHz stereo DSP: warm in-cockpit front understeer & ABS threshold scrub, rear oversteer/wheelspin howl, loose gravel pebble crunch, standing-water wheel-arch spray, 85–130 Hz serrated kerb thumps, and deep 55–95 Hz chassis crash booms—layered cleanly under GTA VI's synced native engine audio.
 - **Clean iRacing-Style HUD & Unified `F4` 4-Tab Mod Menu:**
   - Frosted-glass bottom-right telemetry cluster (Gear, RPM/Redline + 5-LED shift bar, `MPH`/`KM/H`, Brake Bias, TC, ABS, FFB Clipping, live Surface badge) paired with a live scrolling **Throttle / Brake / Clutch / Steering trace chart** + vertical pedal bars.
-  - **`F4` 4-Tab Mod Menu** (zero conflict with Vodka Continued's `F5`–`F11` shortcuts): `Car Setup` (including per-car `Car FFB Scale` & `SEQ / AUTO`), `Wheel & FFB` (with live Steer/FFB clipping meter), `Pedals & Audio` (with live C/B/T bars & G920/G923 brake rubber-cone force curve), plain-English hover descriptions for every setting, automatic **per-car setup saving** (`plugins/configs/setups/<car>.toml` + global `g920_default.toml` on **`S`**), and a built-in **`Car Spawner`** tab with **27 tuned stock cars** + auto-detected Valet add-on cars (spawned cars automatically clear stolen/alarm flags).
+  - **`F4` 4-Tab Mod Menu** (zero conflict with Vodka Continued's `F5`–`F11` shortcuts): `Car Setup` (including per-car `Car FFB Scale` & `SEQ / AUTO`), `Wheel & FFB` (with live Steer/FFB clipping meter), `Pedals & Audio` (with live C/B/T bars & G920/G923 brake rubber-cone force curve), plain-English hover descriptions for every setting, automatic **per-car setup saving** (`plugins/configs/setups/<car>.toml` + global `g920_default.toml` on **`S`**), and a built-in **`Car Spawner`** tab with **26 tuned stock cars** + auto-detected Valet add-on cars (spawned cars automatically clear stolen/alarm flags).
 - **Plug-and-Play Multi-Wheel Support & Non-Car Smart Bypass:**
   - Built-in USB `(VID, PID)` table auto-configures FFB polarity, paddles, handbrake, and LEDs across Logitech, Thrustmaster, Fanatec, MOZA, Simagic, Simucube, CAMMUS, and any generic DirectInput8 FFB wheel.
   - Automatically goes to sleep (zero FFB/HUD/audio interference) in planes, helicopters, boats, jetskis, motorcycles, bicycles, and trains—and never overrides or locks your game camera view mode.
@@ -70,10 +70,10 @@
 
 ---
 
-## Tuned Car Roster (27 Stock Cars + 2 Conditional Valet Add-Ons)
+## Tuned Car Roster (26 Stock Cars + 2 Conditional Valet Add-Ons)
 
 - **SUPER (5 stock + 1 add-on):** Pfister Comet S2 GT3 RS, Progen Emerus, Grotti Itali RSX, Pegassi Tempesta, Truffade Thrax — *+ **Audi R8 V10 Performance (`r8`)** auto-detected if installed via Valet*
-- **SPORTS (7 stock + 1 add-on):** Benefactor Spritz (MX-5 Cup Roadster), Invetero Coquette, Ubermacht Cypher, Bravado Banshee, Invetero Coquette D10, Pfister Growler, Grotti Carbonizzare — *+ **Mercedes-AMG GT 63 (`gt63`)** auto-detected if installed via Valet*
+- **SPORTS (6 stock + 1 add-on):** Invetero Coquette, Ubermacht Cypher, Bravado Banshee, Invetero Coquette D10, Pfister Growler, Grotti Carbonizzare — *+ **Mercedes-AMG GT 63 (`gt63`)** auto-detected if installed via Valet*
 - **MUSCLE (5 stock):** Vapid Dominator GT, Bravado Gauntlet Hellfire, Vapid Dominator ASP, '19 Bravado Buffalo, '69 Bravado Gauntlet Custom
 - **CLASSICS (5 stock):** '85 Karin Futo, '88 Pfister Comet, '64 Declasse Mamba GT, '85 Ubermacht Sentinel, '90 Annis Elegy
 - **RALLY & SUV (5 stock):** Albany V-STR, Emperor Sultan, Benefactor Schafter V12, Pegassi Toros, Canis Kamacho
