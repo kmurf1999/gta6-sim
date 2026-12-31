@@ -67,6 +67,7 @@ struct WheelContactSnapshot {
     float slip_ratio = 0.0f;
     float slip_angle_rad = 0.0f;
     float angular_vel_rad_s = 0.0f;
+    float radius_m = 0.0f; // Live CWheel radius (m) when available; 0 = fall back to car config
     float steer_angle_rad = 0.0f;
     math::Vec3 contact_point{};
     math::Vec3 contact_normal{0.0f, 0.0f, 1.0f};
@@ -145,6 +146,10 @@ struct DrivetrainCommand {
     std::int32_t target_gear = 0;
     float engine_torque_nm = 0.0f;
     float clutch_engagement = 1.0f;
+    float effective_gear_ratio = 0.0f; // |gear_ratio| * final_drive for lockstep native dash sync
+    float max_rpm = 0.0f;              // car max_rpm for lockstep native dash sync
+    bool ignition_cut = false;
+    bool auto_blip = false;
 };
 
 struct ControlOverride {

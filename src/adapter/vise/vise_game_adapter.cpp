@@ -101,6 +101,8 @@ struct HookSharedState {
     std::atomic<bool> sequential_mode{true};
     std::atomic<bool> tire_replace_active{false};
     std::atomic<bool> shift_ign_cut{false};
+    std::atomic<bool> shift_auto_blip{false};
+    std::atomic<std::uintptr_t> drivetrain_sim_vtable{0U};
     std::atomic<std::uintptr_t> player_veh{0U};
     std::atomic<std::uintptr_t> player_comp32{0U};
     std::atomic<std::uintptr_t> player_cwheel0{0U};
@@ -168,6 +170,8 @@ void reset_hook_targets() noexcept {
     g_hooks.drivetrain_active.store(false, std::memory_order_release);
     g_hooks.tire_replace_active.store(false, std::memory_order_release);
     g_hooks.shift_ign_cut.store(false, std::memory_order_relaxed);
+    g_hooks.shift_auto_blip.store(false, std::memory_order_relaxed);
+    g_hooks.drivetrain_sim_vtable.store(0U, std::memory_order_release);
     g_hooks.player_veh.store(0U, std::memory_order_release);
     g_hooks.player_comp32.store(0U, std::memory_order_release);
     g_hooks.player_cwheel0.store(0U, std::memory_order_release);
@@ -256,8 +260,16 @@ void __cdecl detour_set_left_stick(std::uint8_t* io_pad, float x, float y) {
     }
 
     const bool mode3_on = g_hooks.tire_replace_active.load(std::memory_order_relaxed);
+    const bool shift_cut = g_hooks.shift_ign_cut.load(std::memory_order_relaxed);
+    const bool shift_blip = g_hooks.shift_auto_blip.load(std::memory_order_relaxed);
 
     float rt_out = gas_eff;
+    if (gear >= 1 && shift_cut) {
+        // Cut native throttle during upshift ignition-cut so native engine never flares between gears.
+        rt_out = 0.0f;
+    } else if (gear >= 1 && shift_blip) {
+        rt_out = std::max(rt_out, 0.55f);
+    }
     float lt_out = brk;
     if (gear == -1) {
         // Reverse gear (both SEQ and AUTO): accelerator drives backwards via LT; brake stops cleanly.
@@ -478,6 +490,8 @@ std::uint64_t __cdecl detour_base_gearbox(void* gb,
     const bool seq = g_hooks.sequential_mode.load(std::memory_order_relaxed);
     const std::int32_t cmd_gear = g_hooks.target_gear.load(std::memory_order_relaxed);
     const float clutch_eng = g_hooks.clutch_engagement.load(std::memory_order_relaxed);
+    const bool shift_cut = g_hooks.shift_ign_cut.load(std::memory_order_relaxed);
+    const bool shift_blip = g_hooks.shift_auto_blip.load(std::memory_order_relaxed);
     const float gas = math::clamp(g_hooks.throttle_norm.load(std::memory_order_relaxed), 0.0f, 1.0f);
     const float v_fwd = g_hooks.forward_speed_mps.load(std::memory_order_relaxed);
     const float gear_idle_v = g_hooks.gear_idle_speed_mps.load(std::memory_order_relaxed);
@@ -503,6 +517,11 @@ std::uint64_t __cdecl detour_base_gearbox(void* gb,
         held_native = std::clamp<std::int32_t>(first_fwd + cmd_gear - 1, first_fwd, top_gear);
         if (throttle < 0.0f) {
             throttle = 0.0f;
+        }
+        if (shift_cut) {
+            throttle = 0.0f;
+        } else if (shift_blip) {
+            throttle = std::max(throttle, 0.55f);
         }
     } else {
         // Neutral: keep forward band (never Reverse) and zero clutch coupling so engine revs freely.
@@ -544,28 +563,35 @@ std::uint64_t __cdecl detour_base_gearbox(void* gb,
     } else if (cmd_gear == 0) {
         *reinterpret_cast<float*>(p + kOffsetGbClutchMul) = 0.0f;
         *reinterpret_cast<float*>(p + kOffsetGbEffectiveRatio) = 0.0f;
-    } else if (clutch_eng < 0.30f) {
-        *reinterpret_cast<float*>(p + kOffsetGbClutchMul) = 0.0f;
-    } else if (cmd_gear >= 1 && !high_gear_stall_bog) {
-        // Snap GTA VI's engaged/wanted gear directly to our Mode 3 gear so 3D digital gear
-        // indicators never lag or stick behind native shift cooldown timers.
+    } else {
+        // Always snap engaged/wanted gear & synced effective_ratio on forward gears (even during
+        // brief upshift clutch_eng < 0.30 transitions!) so 3D dash gear & tach never lag or jump.
         *wanted_ptr = held_native;
         *engaged_ptr = held_native;
-        // Sync GTA VI's native engine effective gear ratio (+0x84) to our Mode 3 sim gear ratio
-        // scaled by (native_top_rpm / sim_max_rpm) so the car's 3D dashboard tachometer needle
-        // and native engine pitch track our HUD RPM & 6/7/8-speed shifts 1:1 on stock & add-on cars.
-        const float sim_eff = g_hooks.sim_eff_ratio.load(std::memory_order_relaxed);
-        const float sim_max = g_hooks.sim_max_rpm.load(std::memory_order_relaxed);
-        if (std::isfinite(sim_eff) && sim_eff > 0.1f && std::isfinite(sim_max) &&
-            sim_max > 1000.0f && std::isfinite(top_rad) && top_rad > 10.0f) {
-            const float native_top = top_rad * kRadSToRpm;
-            const float synced_eff =
-                math::clamp(sim_eff * (native_top / sim_max), 0.5f, 35.0f);
-            *reinterpret_cast<float*>(p + kOffsetGbEffectiveRatio) = synced_eff;
-            g_hooks.synced_effective_ratio.store(synced_eff, std::memory_order_relaxed);
+        if (clutch_eng < 0.30f) {
+            *reinterpret_cast<float*>(p + kOffsetGbClutchMul) = 0.0f;
+        }
+        if (!high_gear_stall_bog) {
+            const float sim_eff = g_hooks.sim_eff_ratio.load(std::memory_order_relaxed);
+            const float sim_max = g_hooks.sim_max_rpm.load(std::memory_order_relaxed);
+            if (std::isfinite(sim_eff) && sim_eff > 0.1f && std::isfinite(sim_max) &&
+                sim_max > 1000.0f && std::isfinite(top_rad) && top_rad > 10.0f) {
+                const float native_top = top_rad * kRadSToRpm;
+                const float synced_eff =
+                    math::clamp(sim_eff * (native_top / sim_max), 0.5f, 35.0f);
+                *reinterpret_cast<float*>(p + kOffsetGbEffectiveRatio) = synced_eff;
+                g_hooks.synced_effective_ratio.store(synced_eff, std::memory_order_relaxed);
+            }
         }
     }
 
+    const std::int32_t post_engaged = *engaged_ptr;
+    const std::int32_t post_logical =
+        (cmd_gear == 0)
+            ? 0
+            : ((post_engaged == rev_idx) ? -1
+                                         : std::max<std::int32_t>(1, post_engaged - first_fwd + 1));
+    g_hooks.native_engaged_gear.store(post_logical, std::memory_order_relaxed);
     g_hooks.gb_hook_hits.fetch_add(1ULL, std::memory_order_relaxed);
     *lowest_ptr = saved_lo;
     *highest_ptr = saved_hi;
@@ -696,21 +722,6 @@ void publish_m3_live_ffb(float v_long, float v_lat) noexcept {
     return q.normalized();
 }
 
-[[nodiscard]] float eval_engine_torque_nm(const config::DrivetrainConfig& dt,
-                                          float rpm) noexcept {
-    if (dt.torque_curve_nm.count == 0U) {
-        return 350.0f;
-    }
-    const float raw_tq = dt.torque_curve_nm.eval(rpm);
-    // Soft rev-limiter cut above redline_rpm.
-    float lim_scale = 1.0f;
-    if (rpm > dt.redline_rpm) {
-        const float span = std::max(dt.max_rpm - dt.redline_rpm, 150.0f);
-        lim_scale = math::clamp(1.0f - (rpm - dt.redline_rpm) / span, 0.0f, 1.0f);
-    }
-    return std::max(0.0f, raw_tq * lim_scale);
-}
-
 void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
                                            std::int32_t wheel_idx,
                                            const float* local_fxy_block64,
@@ -830,6 +841,40 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
     const float nat_fy = local_fxy_block64[0];
     const float nat_fx = local_fxy_block64[1];
 
+    // Smooth ~18 ms DCT torque ramp across shift ignition-cut / clutch transitions (updated on
+    // wi == 0 BEFORE airborne early-return so lifting FL over a kerb can never freeze torque!).
+    if (wi == 0U) {
+        // Self-heal active double-buffered BaseGearbox* directly on the physics thread via
+        // DrivetrainSim* = sim_state - kOffsetDtSimState -> +kOffsetSimGearbox.
+        const std::uintptr_t dt_vtbl = g_hooks.drivetrain_sim_vtable.load(std::memory_order_relaxed);
+        if (dt_vtbl != 0U && sim_state > kOffsetDtSimState) {
+            const std::uintptr_t dt_sim_phys = sim_state - kOffsetDtSimState;
+            if (*reinterpret_cast<const std::uintptr_t*>(dt_sim_phys) == dt_vtbl) {
+                const std::uintptr_t gb_phys =
+                    *reinterpret_cast<const std::uintptr_t*>(dt_sim_phys + kOffsetSimGearbox);
+                if (ptr_looks_valid(gb_phys) &&
+                    gb_phys != g_hooks.player_gb.load(std::memory_order_relaxed)) {
+                    const std::int32_t g_cnt =
+                        *reinterpret_cast<const std::int32_t*>(gb_phys + kOffsetGbGears);
+                    const std::uint8_t g_elec =
+                        *reinterpret_cast<const std::uint8_t*>(gb_phys + kOffsetGbElectricFlag);
+                    if (g_elec != 1U && g_cnt >= 2 && g_cnt <= 16) {
+                        g_hooks.player_gb.store(gb_phys, std::memory_order_release);
+                    }
+                }
+            }
+        }
+        const float clutch_pre =
+            math::clamp(g_hooks.clutch_engagement.load(std::memory_order_relaxed), 0.0f, 1.0f);
+        const bool ign_pre = g_hooks.shift_ign_cut.load(std::memory_order_relaxed);
+        const std::int32_t gear_pre = g_hooks.target_gear.load(std::memory_order_relaxed);
+        const float target_shift_scale =
+            (mode3_on && gear_pre >= 1 && !ign_pre) ? clutch_pre : 0.0f;
+        const float safe_dt_shift = (std::isfinite(dt) && dt > 1e-5f && dt < 0.05f) ? dt : 0.01f;
+        const float alpha_shift = math::clamp(safe_dt_shift / 0.018f, 0.05f, 1.0f);
+        g_m3_shift_tq_scale += alpha_shift * (target_shift_scale - g_m3_shift_tq_scale);
+    }
+
     // Airborne wheel hygiene: zero per-wheel telemetry & SAT so mid-air steering goes properly light.
     if (std::isfinite(fz_n) && fz_n <= 15.0f && std::isfinite(dt) && dt > 1e-5f && dt < 0.05f) {
         g_m3_tire_states[wi] = sim::TireState{};
@@ -874,7 +919,6 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
     const float clutch_eng =
         math::clamp(g_hooks.clutch_engagement.load(std::memory_order_relaxed), 0.0f, 1.0f);
     const bool seq = g_hooks.sequential_mode.load(std::memory_order_relaxed);
-    const bool ign_cut = g_hooks.shift_ign_cut.load(std::memory_order_relaxed);
     // Drive Mode 3 gear directly from GearboxFsm (handles both SEQ and AUTO cleanly!).
     const std::int32_t gear = g_hooks.target_gear.load(std::memory_order_relaxed);
 
@@ -977,14 +1021,6 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
     float total_ratio = 0.0f;
     float axle_drive_tq = 0.0f;
 
-    // Smooth ~18 ms DCT torque ramp across shift ignition-cut / clutch transitions (all layouts:
-    // RWD, FWD, AWD) so gear shifts never slam a 1-substep rectangular torque cliff into tires.
-    if (wi == 0U) {
-        const float target_shift_scale = (closed_loop_long && gear >= 1 && !ign_cut) ? clutch_eng : 0.0f;
-        const float alpha_shift = math::clamp(dt / 0.018f, 0.05f, 1.0f);
-        g_m3_shift_tq_scale += alpha_shift * (target_shift_scale - g_m3_shift_tq_scale);
-    }
-
     if (closed_loop_long && gear >= 1 && drive_share > 0.0f && clutch_eng > 0.20f &&
         params.drivetrain.gear_count > 0U) {
         const int max_g_idx = static_cast<int>(
@@ -1016,7 +1052,12 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
             lug = 0.40f + 0.60f * math::clamp(kin_rpm / (idle_r * 0.60f), 0.0f, 1.0f);
         }
 
-        const float t_eng = eval_engine_torque_nm(params.drivetrain, rpm_eff) * gas *
+        // Use raw torque curve here and apply the single soft rev-limiter inside the 4-substep
+        // loop per wheel (avoids double-multiplying the rev-limiter falloff).
+        const float wot_tq = (params.drivetrain.torque_curve_nm.count > 0U)
+                                 ? std::max(0.0f, params.drivetrain.torque_curve_nm.eval(rpm_eff))
+                                 : 350.0f;
+        const float t_eng = wot_tq * gas *
                             math::clamp(g_m3_shift_tq_scale, 0.0f, 1.0f) * lug * mass_scale;
         axle_drive_tq = t_eng * total_ratio * 0.89f * axle_share;
 
@@ -1694,6 +1735,17 @@ void ViseGameAdapter::clear_ecs_link(bool deactivate_hooks) noexcept {
     g_hooks.player_comp32.store(0U, std::memory_order_release);
     g_hooks.player_cwheel0.store(0U, std::memory_order_release);
     g_hooks.player_gb.store(0U, std::memory_order_release);
+    g_hooks.native_engine_rpm.store(0.0f, std::memory_order_relaxed);
+    g_hooks.native_top_rpm.store(0.0f, std::memory_order_relaxed);
+    g_hooks.native_effective_ratio.store(0.0f, std::memory_order_relaxed);
+    g_hooks.synced_effective_ratio.store(0.0f, std::memory_order_relaxed);
+    g_hooks.sim_eff_ratio.store(0.0f, std::memory_order_relaxed);
+    g_hooks.sim_max_rpm.store(0.0f, std::memory_order_relaxed);
+    g_hooks.native_engaged_gear.store(0, std::memory_order_relaxed);
+    g_hooks.native_fwd_gears.store(0, std::memory_order_relaxed);
+    g_hooks.gb_hook_hits.store(0ULL, std::memory_order_relaxed);
+    g_hooks.shift_ign_cut.store(false, std::memory_order_relaxed);
+    g_hooks.shift_auto_blip.store(false, std::memory_order_relaxed);
     if (deactivate_hooks) {
         g_hooks.ctrl_active.store(false, std::memory_order_release);
         g_hooks.drivetrain_active.store(false, std::memory_order_release);
@@ -2061,6 +2113,9 @@ bool ViseGameAdapter::initialize(const void* vise_host_api) noexcept {
     }
 
     pe_verified_ = verify_pe_timestamp();
+    g_hooks.drivetrain_sim_vtable.store(
+        pe_verified_ ? resolve_rva(module_base_, kRvaDrivetrainSimVtable) : 0U,
+        std::memory_order_release);
     install_verified_hooks();
 
     char msg[256]{};
@@ -2511,6 +2566,19 @@ void ViseGameAdapter::begin_tick(double dt_s,
                                       false,
                                       false,
                                       static_cast<std::int32_t>(4));
+                // Clear stolen / alarm / crime-response flags once on driver entry so cars
+                // never trigger stolen-vehicle alerts or alarms while testing/driving.
+                (void)inv.invoke_void(::vise::natives::VEHICLE::SET_VEHICLE_IS_STOLEN, vh, false);
+                (void)inv.invoke_void(::vise::natives::VEHICLE::SET_VEHICLE_IS_WANTED, vh, false);
+                (void)inv.invoke_void(
+                    ::vise::natives::VEHICLE::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER, vh, true);
+                (void)inv.invoke_void(
+                    ::vise::natives::VEHICLE::SET_VEHICLE_NEEDS_TO_BE_HOTWIRED, vh, false);
+                (void)inv.invoke_void(::vise::natives::VEHICLE::_SET_VEHICLE_NEEDS_KEYS, vh, false);
+                (void)inv.invoke_void(::vise::natives::VEHICLE::SET_VEHICLE_ALARM, vh, false);
+                (void)inv.invoke_void(::vise::natives::VEHICLE::_STOP_VEHICLE_ALARM, vh);
+                (void)inv.invoke_void(
+                    ::vise::natives::VEHICLE::_SET_VEHICLE_CRIME_RESPONSE_DISABLED, vh, true);
                 disarmed_veh_lo_ = vh.lo;
             }
         }
@@ -2757,6 +2825,10 @@ void ViseGameAdapter::begin_tick(double dt_s,
         if (last_m3_tel_.hit_count > 0ULL && m3_stale_ticks_ < 6U) {
             const auto& m3t = last_m3_tel_;
             for (std::size_t i = 0; i < 4U; ++i) {
+                if (std::isfinite(m3t.radius_m[i]) && m3t.radius_m[i] > 0.12f &&
+                    m3t.radius_m[i] < 1.25f) {
+                    snap.wheels[i].radius_m = m3t.radius_m[i];
+                }
                 if ((m3t.wheel_mask & (1U << i)) != 0U) {
                     snap.wheels[i].load_n = m3t.fz_n[i];
                     snap.wheels[i].slip_angle_rad = m3t.slip_angle_rad[i];
@@ -3181,9 +3253,24 @@ void ViseGameAdapter::poll_pending_spawn() noexcept {
     }
 
     if (res_opt->ready()) {
-        const ::vise::game::Vehicle new_veh(inv, res_opt->entity);
+        const ::vise::NativeHandle new_vh = res_opt->entity;
+        const ::vise::game::Vehicle new_veh(inv, new_vh);
         (void)new_veh.set_on_ground_properly(true, 0, false);
         (void)new_veh.set_engine_on(true, true, false);
+        // Mark spawned vehicle as player-owned, unlocked, non-stolen, alarm-free & crime-free.
+        (void)inv.invoke_void(::vise::natives::VEHICLE::SET_VEHICLE_IS_STOLEN, new_vh, false);
+        (void)inv.invoke_void(::vise::natives::VEHICLE::SET_VEHICLE_IS_WANTED, new_vh, false);
+        (void)inv.invoke_void(
+            ::vise::natives::VEHICLE::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER, new_vh, true);
+        (void)inv.invoke_void(
+            ::vise::natives::VEHICLE::SET_VEHICLE_NEEDS_TO_BE_HOTWIRED, new_vh, false);
+        (void)inv.invoke_void(::vise::natives::VEHICLE::_SET_VEHICLE_NEEDS_KEYS, new_vh, false);
+        (void)inv.invoke_void(::vise::natives::VEHICLE::SET_VEHICLE_ALARM, new_vh, false);
+        (void)inv.invoke_void(::vise::natives::VEHICLE::_STOP_VEHICLE_ALARM, new_vh);
+        (void)inv.invoke_void(
+            ::vise::natives::VEHICLE::_SET_VEHICLE_CRIME_RESPONSE_DISABLED, new_vh, true);
+        (void)inv.invoke_void(
+            ::vise::natives::VEHICLE::SET_VEHICLE_DOORS_LOCKED, new_vh, static_cast<std::int32_t>(1));
         char msg[128]{};
         std::snprintf(msg, sizeof(msg), "Spawned %s ahead of player.", pending_spawn_label_);
         log(LogLevel::Info, msg);
@@ -4295,6 +4382,51 @@ void ViseGameAdapter::poll_pending_heli_kit() noexcept {
     }
 }
 
+bool ViseGameAdapter::give_snap_gun_once() noexcept {
+    if (!initialized_.load(std::memory_order_acquire) || !natives_supported_) {
+        return false;
+    }
+    const vise_host_api_v1* host_raw = as_host_api(api_);
+    if (host_raw == nullptr) {
+        return false;
+    }
+    const ::vise::Host host(host_raw);
+    const ::vise::game::NativeInvoker inv(host);
+    if (!inv.ready()) {
+        return false;
+    }
+    const auto ped = ::vise::game::Player::local(inv).ped();
+    if (!ped.valid() || !ped.exists()) {
+        return false;
+    }
+    const ::vise::NativeHandle ped_h = ped.handle();
+    constexpr std::uint32_t kSnapGunHash = 0xEE916660U; // tool_snap_gun
+    const auto res_swap =
+        ::vise::spawn::give_item_to_ped(host, ped_h, kSnapGunHash, 1, ::vise::spawn::ItemGiveFit::swap_remove);
+    const auto res_store =
+        ::vise::spawn::give_item_to_ped(host, ped_h, kSnapGunHash, 1, ::vise::spawn::ItemGiveFit::store);
+    const ::vise::game::Inventory inv_api(inv);
+    const std::int32_t inv_id = inv_api.get_inventory_id_from_ped(ped_h);
+    const std::int32_t qty =
+        (inv_id != 0 && inv_id != -1)
+            ? inv.call<std::int32_t>(
+                  ::vise::natives::INVENTORY::_INVENTORY_GET_ITEM_QUANTITY_WITH_ITEMID,
+                  inv_id,
+                  kSnapGunHash,
+                  false)
+            : -1;
+    char msg[160]{};
+    std::snprintf(msg,
+                  sizeof(msg),
+                  "Snap Gun (0x%08X): swap=%d store=%d inv_qty=%d",
+                  static_cast<unsigned>(kSnapGunHash),
+                  (res_swap.has_value() && *res_swap) ? 1 : 0,
+                  (res_store.has_value() && *res_store) ? 1 : 0,
+                  static_cast<int>(qty));
+    log(LogLevel::Info, msg);
+    return (res_swap.has_value() && *res_swap) || (res_store.has_value() && *res_store);
+}
+
 bool ViseGameAdapter::force_third_person_once() noexcept {
     if (!initialized_.load(std::memory_order_acquire) || !natives_supported_) {
         return false;
@@ -4448,14 +4580,27 @@ bool ViseGameAdapter::submit_drivetrain(const DrivetrainCommand& cmd) noexcept {
         g_hooks.drivetrain_active.store(false, std::memory_order_release);
         return false;
     }
-    if (cmd.override_gear) {
-        g_hooks.target_gear.store(cmd.target_gear, std::memory_order_relaxed);
-    }
+    // Publish ratio, max_rpm, clutch, and shift cut/blip in lockstep with target_gear so
+    // detour_base_gearbox never sees a 1-tick torn pair of new gear + previous gear's ratio.
+    const float safe_eff =
+        (std::isfinite(cmd.effective_gear_ratio) && cmd.effective_gear_ratio > 0.0f)
+            ? cmd.effective_gear_ratio
+            : 0.0f;
+    const float safe_max =
+        (std::isfinite(cmd.max_rpm) && cmd.max_rpm > 1000.0f) ? cmd.max_rpm : 0.0f;
+    g_hooks.sim_eff_ratio.store(safe_eff, std::memory_order_relaxed);
+    g_hooks.sim_max_rpm.store(safe_max, std::memory_order_relaxed);
+    g_hooks.shift_ign_cut.store(cmd.ignition_cut, std::memory_order_relaxed);
+    g_hooks.shift_auto_blip.store(cmd.auto_blip, std::memory_order_relaxed);
     g_hooks.clutch_engagement.store(
         std::isfinite(cmd.clutch_engagement) ? math::clamp(cmd.clutch_engagement, 0.0f, 1.0f) : 1.0f,
         std::memory_order_relaxed);
+    if (cmd.override_gear) {
+        g_hooks.target_gear.store(cmd.target_gear, std::memory_order_release);
+    }
     const bool active = cached_snap_valid_ && cached_snap_.in_vehicle &&
-                        cached_snap_.is_player_driving && (linked_gb_ != 0U);
+                        cached_snap_.is_player_driving &&
+                        (g_hooks.player_gb.load(std::memory_order_acquire) != 0U);
     g_hooks.drivetrain_active.store(active, std::memory_order_release);
     return active;
 }

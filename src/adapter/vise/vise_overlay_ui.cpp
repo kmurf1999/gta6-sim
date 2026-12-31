@@ -688,7 +688,7 @@ void draw_driving_hud(const ::vise_draw_api_v1* draw, const DrivingHudState& st)
     const float led_w = (inner_w - led_gap * static_cast<float>(kLeds - 1)) /
                         static_cast<float>(kLeds);
     for (int i = 0; i < kLeds; ++i) {
-        const float thresh = red_ratio * (0.74f + 0.062f * static_cast<float>(i));
+        const float thresh = red_ratio * (0.72f + 0.06f * static_cast<float>(i));
         const bool lit = (rpm_ratio >= thresh);
         Rgba col = Rgba{0.105f, 0.145f, 0.215f, 0.85f};
         if (at_redline) {
