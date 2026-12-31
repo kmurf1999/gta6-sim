@@ -636,6 +636,7 @@ float g_m3_abs_pulse_phase = 0.0f;
 float g_m3_shift_tq_scale = 1.0f;
 float g_m3_static_fz_front = 0.0f;
 float g_m3_static_fz_rear = 0.0f;
+float g_m3_long_g_ema = 0.0f;
 std::uintptr_t g_m3_last_cwheel0 = 0U;
 TireHookParams g_m3_cached_params{};
 bool g_m3_has_cached_params = false;
@@ -807,6 +808,7 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
         g_m3_abs_pulse_phase = 0.0f;
         g_m3_static_fz_front = 0.0f;
         g_m3_static_fz_rear = 0.0f;
+        g_m3_long_g_ema = 0.0f;
         g_m3_tel_scratch = LiveSubstepTireTelemetry{};
     }
 
@@ -982,9 +984,10 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
         math::clamp(static_mass_kg / std::max(params.mass_kg, 600.0f), 0.70f, 3.00f);
 
     // Guarantee directional straight-line stability (positive understeer gradient: b*Cr > a*Cf)
-    // for ANY car weight distribution (especially 40/60 rear-engine 911 GT3 RS!).
-    const float front_weight_frac =
-        math::clamp((2.0f * static_fz_f) / std::max(static_total_fz, 1000.0f), 0.25f, 0.75f);
+    // using the configured real-car static weight distribution (e.g. 40/60 on 911 GT3 RS).
+    const float cfg_nom_tot = std::max(params.fz_nom_front + params.fz_nom_rear, 1000.0f);
+    const float cfg_front_frac = math::clamp(params.fz_nom_front / cfg_nom_tot, 0.28f, 0.72f);
+    const float front_weight_frac = cfg_front_frac;
     const float a_frac = 1.0f - front_weight_frac; // CG distance from front axle / L
     const float b_frac = front_weight_frac;        // CG distance from rear axle / L
     float cy_front = params.tires.cornering_stiffness_front_n_rad * mass_scale;
@@ -999,6 +1002,30 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
     const float cy_cfl = 0.45f * (m_corner_static / dt) * std::max(std::abs(v_long), 2.0f);
     const float cy_eff = std::min(is_front ? cy_front : cy_rear, cy_cfl);
 
+    // Zero-sum static weight-bias alignment (matches configured real-car F/R weight distribution
+    // even when GTA VI's native chassis differs, e.g. Comet S2 46/54 vs real 911 GT3 RS 40/60)
+    // plus smoothed longitudinal squat/dive weight transfer supplement (~9% axle shift per 1g).
+    if (wi == 0U) {
+        const float fx_sum = g_m3_tel_scratch.app_fx_n[0] + g_m3_tel_scratch.app_fx_n[1] +
+                             g_m3_tel_scratch.app_fx_n[2] + g_m3_tel_scratch.app_fx_n[3];
+        const float raw_long_g =
+            (static_total_fz > 1000.0f && std::isfinite(fx_sum))
+                ? math::clamp(fx_sum / static_total_fz, -1.5f, 1.3f)
+                : 0.0f;
+        const float a_lg = math::clamp(dt / 0.075f, 0.05f, 0.50f);
+        g_m3_long_g_ema += a_lg * (raw_long_g - g_m3_long_g_ema);
+    }
+    const float target_static_corner =
+        0.5f * static_total_fz * (is_front ? cfg_front_frac : (1.0f - cfg_front_frac));
+    const float bias_delta_fz = math::clamp(
+        target_static_corner - static_fz_corner, -0.25f * static_fz_corner, 0.25f * static_fz_corner);
+    // +long_g_ema (accel) shifts load rearward (+rear, -front); -long_g_ema (braking) shifts forward.
+    const float xfer_corner_fz =
+        (is_front ? -1.0f : 1.0f) * (0.048f * static_total_fz * g_m3_long_g_ema);
+    const float fz_balanced =
+        (fz_n > 200.0f) ? math::clamp(fz_n + bias_delta_fz + xfer_corner_fz, 0.30f * fz_n, 1.85f * fz_n)
+                        : fz_n;
+
     // Mode 3 virtual aero downforce (increases effective tire contact load & peak force at speed).
     constexpr float kAirDensity = 1.225f;
     const float v_fwd_pos = std::max(v_long, 0.0f);
@@ -1008,7 +1035,7 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
             ? std::min(0.5f * kAirDensity * v_fwd_pos * v_fwd_pos * 0.5f * cl_axle * mass_scale,
                        1.2f * static_fz_corner)
             : 0.0f;
-    const float fz_eff = fz_n + fz_aero;
+    const float fz_eff = fz_balanced + fz_aero;
 
     // Yield longitudinal closed-loop only on Reverse (gear == -1).
     // Works identically in both SEQ and AUTO modes (GearboxFsm controls target_gear in both!).
@@ -1060,7 +1087,8 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
         }
 
         const float kin_rpm = std::max(driven_om, 0.0f) * total_ratio * kRadSToRpm;
-        const float launch_rpm = idle_r + gas * 0.42f * (red_r - idle_r);
+        // 1st-gear PDK/clutch launch slips cleanly into the meat of the torque curve (~58% rev range).
+        const float launch_rpm = idle_r + gas * 0.58f * (red_r - idle_r);
         const float rpm_eff = std::max(kin_rpm, (gear == 1) ? launch_rpm : idle_r);
 
         // Lugging guard below idle speed in 2nd..7th gears (sequential mode only; AUTO downshifts).
@@ -1187,13 +1215,15 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
             t_drive_sub -= lock_tq;
 
             // Progressive Traction Control (slip-ratio wheelspin limiter when tc_slip_limit > 0).
-            if (params.tc_slip_limit > 0.01f && gear >= 1 && t_drive_sub > 0.0f && v_long > 3.5f) {
+            // Active down to 0.5 m/s with a smooth 0.35 floor so it acts like launch control off
+            // the line instead of spinning freely 0-8 mph then bogging abruptly.
+            if (params.tc_slip_limit > 0.01f && gear >= 1 && t_drive_sub > 0.0f && v_long > 0.5f) {
                 const float slip_pos = std::max(
                     0.0f,
-                    (g_m3_wheel_omega[wi] * radius_m - v_long) / std::max(std::abs(v_long), 3.0f));
+                    (g_m3_wheel_omega[wi] * radius_m - v_long) / std::max(std::abs(v_long), 2.5f));
                 if (slip_pos > params.tc_slip_limit) {
                     t_drive_sub *=
-                        math::clamp(1.0f - (slip_pos - params.tc_slip_limit) / 0.14f, 0.15f, 1.0f);
+                        math::clamp(1.0f - (slip_pos - params.tc_slip_limit) / 0.16f, 0.35f, 1.0f);
                 }
             }
         }
