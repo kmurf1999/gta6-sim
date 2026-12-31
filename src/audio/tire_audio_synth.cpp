@@ -17,8 +17,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
-#include <fstream>
 
 #include "math/vec3.hpp"
 
@@ -133,170 +131,13 @@ struct SvFilter {
     return (std::abs(v) < eps) ? 0.0f : v;
 }
 
-[[nodiscard]] inline std::uint16_t read_u16_le(const std::uint8_t* p) noexcept {
-    return static_cast<std::uint16_t>(p[0]) | (static_cast<std::uint16_t>(p[1]) << 8U);
-}
-
-[[nodiscard]] inline std::uint32_t read_u32_le(const std::uint8_t* p) noexcept {
-    return static_cast<std::uint32_t>(p[0]) |
-           (static_cast<std::uint32_t>(p[1]) << 8U) |
-           (static_cast<std::uint32_t>(p[2]) << 16U) |
-           (static_cast<std::uint32_t>(p[3]) << 24U);
-}
-
-// Zero-dependency RIFF/WAVE PCM loader (16-bit mono/stereo -> normalized float mono loop).
-bool load_wav_pcm_mono(const std::filesystem::path& path,
-                       std::vector<float>& out_samples,
-                       std::uint32_t& out_sr) noexcept {
-    try {
-        out_samples.clear();
-        out_sr = kSampleRate;
-
-        std::ifstream ifs(path, std::ios::binary | std::ios::ate);
-        if (!ifs.is_open()) {
-            return false;
-        }
-        const std::streamoff sz_off = ifs.tellg();
-        if (sz_off < 44 || sz_off > 32 * 1024 * 1024) {
-            return false;
-        }
-        const std::size_t sz = static_cast<std::size_t>(sz_off);
-        std::vector<std::uint8_t> raw(sz);
-        ifs.seekg(0, std::ios::beg);
-        if (!ifs.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(sz))) {
-            return false;
-        }
-
-        if (std::memcmp(raw.data(), "RIFF", 4) != 0 ||
-            std::memcmp(raw.data() + 8, "WAVE", 4) != 0) {
-            return false;
-        }
-
-        std::uint16_t audio_fmt = 0U;
-        std::uint16_t num_ch = 0U;
-        std::uint32_t sample_rate = 0U;
-        std::uint16_t bits_per_sample = 0U;
-        const std::uint8_t* data_ptr = nullptr;
-        std::uint32_t data_bytes = 0U;
-
-        std::size_t pos = 12U;
-        while (pos + 8U <= sz) {
-            const std::uint8_t* hdr = raw.data() + pos;
-            const std::uint32_t chunk_sz = read_u32_le(hdr + 4U);
-            pos += 8U;
-            if (pos + chunk_sz > sz) {
-                break;
-            }
-            if (std::memcmp(hdr, "fmt ", 4) == 0 && chunk_sz >= 16U) {
-                audio_fmt = read_u16_le(raw.data() + pos);
-                num_ch = read_u16_le(raw.data() + pos + 2U);
-                sample_rate = read_u32_le(raw.data() + pos + 4U);
-                bits_per_sample = read_u16_le(raw.data() + pos + 14U);
-            } else if (std::memcmp(hdr, "data", 4) == 0) {
-                data_ptr = raw.data() + pos;
-                data_bytes = chunk_sz;
-            }
-            pos += chunk_sz + (chunk_sz & 1U);
-        }
-
-        if (audio_fmt != 1U || (num_ch != 1U && num_ch != 2U) || bits_per_sample != 16U ||
-            sample_rate < 8000U || sample_rate > 192000U || data_ptr == nullptr ||
-            data_bytes < 64U) {
-            return false;
-        }
-
-        const std::size_t frame_bytes = static_cast<std::size_t>(num_ch) * 2U;
-        const std::size_t frames = static_cast<std::size_t>(data_bytes) / frame_bytes;
-        if (frames < 64U) {
-            return false;
-        }
-
-        out_samples.resize(frames);
-        constexpr float kScale = 1.0f / 32768.0f;
-        for (std::size_t i = 0; i < frames; ++i) {
-            const std::uint8_t* fp = data_ptr + i * frame_bytes;
-            const std::int16_t s0 = static_cast<std::int16_t>(read_u16_le(fp));
-            if (num_ch == 1U) {
-                out_samples[i] = static_cast<float>(s0) * kScale;
-            } else {
-                const std::int16_t s1 = static_cast<std::int16_t>(read_u16_le(fp + 2U));
-                out_samples[i] = 0.5f * (static_cast<float>(s0) + static_cast<float>(s1)) * kScale;
-            }
-        }
-        out_sr = sample_rate;
-        return true;
-    } catch (...) {
-        out_samples.clear();
-        out_sr = kSampleRate;
-        return false;
-    }
-}
-
-[[nodiscard]] inline float sample_loop_linear(const std::vector<float>& buf,
-                                              double phase) noexcept {
-    const std::size_t n = buf.size();
-    if (n == 0U) {
-        return 0.0f;
-    }
-    const std::size_t i0 = static_cast<std::size_t>(phase) % n;
-    const std::size_t i1 = (i0 + 1U < n) ? (i0 + 1U) : 0U;
-    const float frac = static_cast<float>(phase - std::floor(phase));
-    return buf[i0] + frac * (buf[i1] - buf[i0]);
-}
-
 } // namespace
 
 TireAudioSynth::~TireAudioSynth() {
     shutdown();
 }
 
-void TireAudioSynth::load_wav_bank(const std::filesystem::path& audio_bank_dir) noexcept {
-    try {
-        engine_loops_.clear();
-        wav_bank_loaded_.store(false, std::memory_order_release);
-        if (audio_bank_dir.empty()) {
-            return;
-        }
-
-        static constexpr const char* kLoopNames[6] = {
-            "loop_0.wav",
-            "loop_1_0.wav",
-            "loop_2_0.wav",
-            "loop_3_0.wav",
-            "loop_4_0.wav",
-            "loop_5_0.wav",
-        };
-
-        std::error_code ec;
-        const std::filesystem::path eng_dir = audio_bank_dir / "engine";
-        if (!std::filesystem::is_directory(eng_dir, ec)) {
-            return;
-        }
-
-        std::vector<WavLoop> loaded;
-        loaded.reserve(6U);
-        for (const char* name : kLoopNames) {
-            WavLoop loop{};
-            if (load_wav_pcm_mono(eng_dir / name, loop.samples, loop.sample_rate)) {
-                loaded.push_back(std::move(loop));
-            }
-        }
-
-        if (loaded.size() >= 2U) {
-            engine_loops_ = std::move(loaded);
-            wav_bank_loaded_.store(true, std::memory_order_release);
-        }
-    } catch (...) {
-        engine_loops_.clear();
-        wav_bank_loaded_.store(false, std::memory_order_release);
-    }
-}
-
 bool TireAudioSynth::initialize() noexcept {
-    return initialize(std::filesystem::path{});
-}
-
-bool TireAudioSynth::initialize(const std::filesystem::path& audio_bank_dir) noexcept {
     if (running_.load(std::memory_order_acquire)) {
         return true;
     }
@@ -304,7 +145,6 @@ bool TireAudioSynth::initialize(const std::filesystem::path& audio_bank_dir) noe
         if (thread_.joinable()) {
             thread_.join();
         }
-        load_wav_bank(audio_bank_dir);
         running_.store(true, std::memory_order_release);
         thread_ = std::thread(&TireAudioSynth::audio_thread_loop, this);
         return true;
@@ -322,8 +162,6 @@ void TireAudioSynth::shutdown() noexcept {
         }
     } catch (...) {
     }
-    engine_loops_.clear();
-    wav_bank_loaded_.store(false, std::memory_order_release);
 }
 
 void TireAudioSynth::update(const TireAudioInput& in) noexcept {
@@ -408,16 +246,6 @@ void TireAudioSynth::audio_thread_loop() noexcept {
     OrganicMod front_flex_r{};
     OrganicMod rear_pan_rng{};
 
-    // Engine warmth / chest-bass exhaust cabinet & overrun crackle filters.
-    SvFilter eng_sub_lp{};
-    SvFilter eng_exhaust_lp{};
-    SvFilter eng_body_bp{};
-    SvFilter eng_pop_bp{};
-
-    const bool use_wav_bank = wav_bank_loaded_.load(std::memory_order_acquire) &&
-                              engine_loops_.size() >= 2U;
-    std::array<double, 6> loop_phases{};
-
     // Smooth continuous envelopes.
     float env_rubber = 0.0f;
     float env_front = 0.0f;
@@ -425,15 +253,9 @@ void TireAudioSynth::audio_thread_loop() noexcept {
     float env_rear = 0.0f;
     float env_offroad = 0.0f;
     float env_wet = 0.0f;
-    float env_eng = 0.0f;
 
     // Oscillator & modulation phases.
-    float smooth_rpm = 1050.0f;
-    float smooth_thr = 0.0f;
-    float crank_phase = 0.0f;
     float over_howl_phase = 0.0f;
-    float pop_env = 0.0f;
-    float rev_cut_phase = 0.0f;
 
     // Gravel stochastic pebble crunch state.
     float gravel_grain_env = 0.0f;
@@ -469,7 +291,6 @@ void TireAudioSynth::audio_thread_loop() noexcept {
         (void)input_seqlock_.try_read(cur);
 
         const float safe_master_vol = finite_or(cur.master_volume, 0.0f);
-        const float safe_eng_vol = finite_or(cur.engine_volume, 0.0f);
         const float safe_speed = finite_or(cur.speed_mps, 0.0f);
         const float safe_front_util = std::max(0.0f, finite_or(cur.front_util, 0.0f));
         const float safe_rear_util = std::max(0.0f, finite_or(cur.rear_util, 0.0f));
@@ -481,10 +302,8 @@ void TireAudioSynth::audio_thread_loop() noexcept {
         const float safe_wet = math::clamp(finite_or(cur.wet_factor, 0.0f), 0.0f, 1.0f);
         const float safe_kerb_in = math::clamp(finite_or(cur.kerb_thump, 0.0f), 0.0f, 1.0f);
         const float safe_crash_in = math::clamp(finite_or(cur.impact_thump, 0.0f), 0.0f, 1.0f);
-        const float safe_throttle = math::clamp(finite_or(cur.throttle, 0.0f), 0.0f, 1.0f);
 
         const float tire_vol = cur.active ? math::clamp(safe_master_vol, 0.0f, 1.0f) : 0.0f;
-        const float eng_vol = cur.active ? math::clamp(safe_eng_vol, 0.0f, 1.0f) : 0.0f;
         const float spd = cur.active ? std::max(0.0f, safe_speed) : 0.0f;
         const float spd_gate = smoothstep(2.5f, 9.5f, spd);
         const float spd_norm = math::clamp(spd / 55.0f, 0.0f, 1.0f);
@@ -560,13 +379,6 @@ void TireAudioSynth::audio_thread_loop() noexcept {
                 ? (tire_vol * smoothstep(6.5f, 18.0f, spd) * smoothstep(0.12f, 0.55f, safe_wet))
                 : 0.0f;
 
-        const float target_rpm =
-            std::isfinite(cur.engine_rpm) ? math::clamp(cur.engine_rpm, 850.0f, 9600.0f) : 1050.0f;
-        const float redline =
-            std::isfinite(cur.redline_rpm) ? math::clamp(cur.redline_rpm, 5500.0f, 9600.0f) : 9000.0f;
-        const float target_thr = cur.auto_blip ? 0.72f : safe_throttle;
-        const float target_eng = eng_vol * (cur.active ? 1.0f : 0.0f);
-
         // Distinct in-cockpit frequency bands:
         //  - Base asphalt load       : ~145-285 Hz warm broadband scrub
         //  - Front understeer/lockup : ~195-440 Hz rubber groan body + ~540-990 Hz damped tread scrub
@@ -638,12 +450,6 @@ void TireAudioSynth::audio_thread_loop() noexcept {
                     kerb_rattle_env = flush_denormal(kerb_rattle_env * 0.990f, 5e-4f);
                     crash_boom_env = flush_denormal(crash_boom_env * 0.990f, 5e-4f);
                     crash_crunch_env = flush_denormal(crash_crunch_env * 0.990f, 5e-4f);
-                }
-
-                if (target_eng <= 0.0f && env_eng <= 0.0015f) {
-                    env_eng = 0.0f;
-                } else {
-                    env_eng += ((target_eng > env_eng) ? 0.0015f : 0.0012f) * (target_eng - env_eng);
                 }
 
                 // --- Noise sources ---
@@ -868,137 +674,10 @@ void TireAudioSynth::audio_thread_loop() noexcept {
                     crash_crunch_env = flush_denormal(crash_crunch_env * 0.9980f);
                 }
 
-                // --- 8. Engine Audio Layer (completely zero-CPU bypassed when engine_volume == 0) ---
-                float eng_l = 0.0f;
-                float eng_r = 0.0f;
-                if (env_eng > 0.001f) {
-                    smooth_rpm += 0.0014f * (target_rpm - smooth_rpm);
-                    smooth_thr += 0.0020f * (target_thr - smooth_thr);
-
-                    const float rpm_norm =
-                        math::clamp((smooth_rpm - 950.0f) / (redline - 950.0f), 0.0f, 1.05f);
-                    const float f_crank = smooth_rpm / 60.0f;
-                    crank_phase += f_crank * (kTwoPi / kSampleRateF);
-                    if (crank_phase > kTwoPi) {
-                        crank_phase -= kTwoPi;
-                    }
-
-                    // Deep boxer sub-bass chest punch (1.0x + 1.5x + 3.0x crank = 50..240 Hz).
-                    const float sub_pulse =
-                        0.45f * std::sin(1.0f * crank_phase) +
-                        0.55f * std::sin(1.5f * crank_phase + 0.3f) +
-                        0.40f * std::sin(3.0f * crank_phase + 0.7f);
-
-                    float eng_core = 0.0f;
-                    if (use_wav_bank) {
-                        static constexpr float kAnchorRpm[6] = {
-                            1413.0f, 2384.0f, 3586.0f, 4793.0f, 6682.0f, 7113.0f};
-                        const std::size_t n_loops = std::min<std::size_t>(engine_loops_.size(), 6U);
-                        std::size_t lo = 0U;
-                        std::size_t hi = 0U;
-                        float t = 0.0f;
-                        if (smooth_rpm <= kAnchorRpm[0]) {
-                            lo = 0U;
-                            hi = 0U;
-                        } else if (smooth_rpm >= kAnchorRpm[n_loops - 1U]) {
-                            lo = n_loops - 1U;
-                            hi = n_loops - 1U;
-                        } else {
-                            for (std::size_t idx = 0U; idx + 1U < n_loops; ++idx) {
-                                if (smooth_rpm >= kAnchorRpm[idx] &&
-                                    smooth_rpm <= kAnchorRpm[idx + 1U]) {
-                                    lo = idx;
-                                    hi = idx + 1U;
-                                    const float span =
-                                        std::max(kAnchorRpm[hi] - kAnchorRpm[lo], 100.0f);
-                                    t = math::clamp((smooth_rpm - kAnchorRpm[lo]) / span, 0.0f, 1.0f);
-                                    break;
-                                }
-                            }
-                        }
-
-                        const float g_lo = (hi != lo) ? std::cos(t * (0.5f * math::kPi)) : 1.0f;
-                        const float g_hi = (hi != lo) ? std::sin(t * (0.5f * math::kPi)) : 0.0f;
-
-                        float wav_mix = 0.0f;
-                        for (std::size_t idx = 0U; idx < n_loops; ++idx) {
-                            if (idx != lo && idx != hi) {
-                                continue;
-                            }
-                            const auto& lp = engine_loops_[idx];
-                            const double sr_ratio =
-                                static_cast<double>(lp.sample_rate) /
-                                static_cast<double>(kSampleRate);
-                            const double pitch = std::clamp(
-                                static_cast<double>(smooth_rpm / kAnchorRpm[idx]), 0.62, 1.38);
-                            loop_phases[idx] += pitch * sr_ratio;
-                            const double len_d = static_cast<double>(lp.samples.size());
-                            while (loop_phases[idx] >= len_d) {
-                                loop_phases[idx] -= len_d;
-                            }
-                            const float smp = sample_loop_linear(lp.samples, loop_phases[idx]);
-                            wav_mix += ((idx == lo) ? g_lo : g_hi) * smp;
-                        }
-
-                        eng_core = wav_mix * (0.78f + 0.52f * smooth_thr);
-                    } else {
-                        const float h2 = std::sin(6.0f * crank_phase + 0.8f);
-                        const float h3 = std::sin(9.0f * crank_phase + 1.2f);
-                        const float load = 0.30f + 0.70f * smooth_thr;
-                        eng_core = sub_pulse * 0.90f +
-                                   0.34f * load * h2 +
-                                   0.18f * smoothstep(0.55f, 1.0f, rpm_norm) * load * h3 +
-                                   p_mono * (0.12f + 0.20f * smooth_thr);
-                    }
-
-                    const float driven = fast_tanh(eng_core * (1.0f + 0.35f * smooth_thr));
-                    float sub_lp = 0.0f;
-                    eng_sub_lp.process(driven, 130.0f + 50.0f * rpm_norm, 0.75f, sub_lp, dummy_lp);
-
-                    const float ex_fc = 850.0f + 2200.0f * rpm_norm + 2600.0f * smooth_thr;
-                    float ex_lp = 0.0f;
-                    float ex_bp = 0.0f;
-                    eng_exhaust_lp.process(driven, ex_fc, 0.80f, ex_lp, ex_bp);
-
-                    float body_bp = 0.0f;
-                    eng_body_bp.process(
-                        driven, 220.0f + 350.0f * rpm_norm, 1.2f, dummy_lp, body_bp);
-
-                    pop_env *= 0.9960f;
-                    if (smooth_thr < 0.06f && smooth_rpm > 3500.0f && spd > 5.0f) {
-                        if (rng.next_01() < 0.00030f * (1.0f + rpm_norm)) {
-                            pop_env = 0.70f + 0.30f * rng.next_01();
-                        }
-                    }
-                    float pop_bp = 0.0f;
-                    eng_pop_bp.process(
-                        p_mono * pop_env, 175.0f + 130.0f * rng.next_01(), 1.8f, dummy_lp, pop_bp);
-
-                    float cut_gate = 1.0f;
-                    if (cur.ignition_cut || smooth_rpm >= redline * 0.995f) {
-                        rev_cut_phase += 26.0f * (kTwoPi / kSampleRateF);
-                        if (rev_cut_phase > kTwoPi) {
-                            rev_cut_phase -= kTwoPi;
-                        }
-                        cut_gate = (std::sin(rev_cut_phase) > 0.0f) ? 1.0f : 0.20f;
-                    }
-
-                    const float eng_mix =
-                        (sub_lp * 0.48f +
-                         ex_lp * 0.82f +
-                         body_bp * (0.20f + 0.14f * smooth_thr) +
-                         pop_bp * 0.42f) *
-                        cut_gate * env_eng * (0.34f + 0.24f * smooth_thr + 0.14f * rpm_norm);
-
-                    const float bank_spread = 0.04f * std::sin(1.5f * crank_phase);
-                    eng_l = eng_mix * (1.0f + bank_spread);
-                    eng_r = eng_mix * (1.0f - bank_spread);
-                }
-
                 const float sum_l =
-                    rubber_l + front_l + rear_l + off_l + wet_l + kerb_voice + crash_voice + eng_l;
+                    rubber_l + front_l + rear_l + off_l + wet_l + kerb_voice + crash_voice;
                 const float sum_r =
-                    rubber_r + front_r + rear_r + off_r + wet_r + kerb_voice + crash_voice + eng_r;
+                    rubber_r + front_r + rear_r + off_r + wet_r + kerb_voice + crash_voice;
 
                 const float out_l = fast_tanh(sum_l);
                 const float out_r = fast_tanh(sum_r);

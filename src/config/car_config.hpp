@@ -207,7 +207,6 @@ struct G920HardwareConfig {
     float ffb_slew_rate_per_s = 6.0f;
     float ffb_soft_lock_stiffness = 0.60f;
     float tire_audio_volume = 0.55f; // [0, 1] procedural understeer/oversteer tire-scrub audio
-    float engine_audio_volume = 0.45f; // [0, 1] procedural GT3 RS flat-6 engine audio layer
     bool invert_ffb = true;
     bool enable_wheelcheck_lut = false;
     char wheelcheck_lut_path[128]{};

@@ -44,26 +44,23 @@ namespace {
 enum KeyActionBit : std::uint32_t {
     kKeyToggleDevStrip = 1U << 0,
     kKeyToggleModMenu = 1U << 1,
-    kKeyToggleTxMode = 1U << 2,
-    kKeyGainDown = 1U << 3,
-    kKeyGainUp = 1U << 4,
-    kKeyLpfDown = 1U << 5,
-    kKeyLpfUp = 1U << 6,
-    kKeyInvertFfb = 1U << 7,
-    kKeyToggleBrakeAxis = 1U << 8,
-    kKeySaveHwConfig = 1U << 9,
-    kKeyToggleSpawner = 1U << 10,
-    kKeyMenuUp = 1U << 11,
-    kKeyMenuDown = 1U << 12,
-    kKeyMenuLeft = 1U << 13,
-    kKeyMenuRight = 1U << 14,
-    kKeyAutoFfb = 1U << 15,
-    kKeyTestFfbPulse = 1U << 16,
-    kKeySpawnConfirm = 1U << 17,
-    kKeyMenuClose = 1U << 18,
-    kKeyTabPrev = 1U << 19,
-    kKeyTabNext = 1U << 20,
-    kKeyToggleViewMode = 1U << 21,
+    kKeyGainDown = 1U << 2,
+    kKeyGainUp = 1U << 3,
+    kKeyLpfDown = 1U << 4,
+    kKeyLpfUp = 1U << 5,
+    kKeyInvertFfb = 1U << 6,
+    kKeyToggleBrakeAxis = 1U << 7,
+    kKeySaveHwConfig = 1U << 8,
+    kKeyMenuUp = 1U << 9,
+    kKeyMenuDown = 1U << 10,
+    kKeyMenuLeft = 1U << 11,
+    kKeyMenuRight = 1U << 12,
+    kKeyAutoFfb = 1U << 13,
+    kKeyTestFfbPulse = 1U << 14,
+    kKeySpawnConfirm = 1U << 15,
+    kKeyMenuClose = 1U << 16,
+    kKeyTabPrev = 1U << 17,
+    kKeyTabNext = 1U << 18,
 };
 
 struct PluginState {
@@ -93,7 +90,7 @@ struct PluginState {
     std::atomic<std::uint32_t> pending_keys{0U};
     std::atomic<std::int32_t> pending_quick_spawn_idx{-1};
     std::atomic<bool> mod_menu_open{false};
-    std::atomic<bool> spawn_menu_open{false};
+    std::atomic<std::uint8_t> mod_menu_tab_atomic{0U};
     std::uint64_t active_model_hash64 = 0ULL;
     std::uint32_t active_vehicle_class = 0xFFFFFFFFU;
     std::uint32_t handling_applied_veh_id = 0U;
@@ -265,7 +262,6 @@ template <std::size_t N>
     oss << "wheelcheck_lut_path = \"" << hw.wheelcheck_lut_path << "\"\n\n";
     oss << "[audio]\n";
     oss << "tire_scrub_volume = " << hw.tire_audio_volume << "\n";
-    oss << "engine_volume = " << hw.engine_audio_volume << "\n";
 
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
@@ -333,58 +329,20 @@ void VISE_CALL on_key_callback(void* user,
 
     std::uint32_t bit = 0U;
     switch (vk_code) {
-    case VK_F5:
-        bit = kKeyToggleSpawner;
-        break;
     case VK_HOME:
         bit = kKeyToggleDevStrip;
         break;
-    case VK_F9:
-        bit = kKeyToggleViewMode;
-        break;
-    case VK_F11:
+    case VK_F10:
         bit = kKeyToggleModMenu;
-        break;
-    case VK_F12:
-        bit = kKeyToggleTxMode;
         break;
     default:
         break;
     }
 
-    if (bit == 0U && st->spawn_menu_open.load(std::memory_order_acquire)) {
-        switch (vk_code) {
-        case VK_LEFT:
-        case 'Q':
-            bit = kKeyTabPrev;
-            break;
-        case VK_RIGHT:
-        case 'E':
-        case VK_TAB:
-            bit = kKeyTabNext;
-            break;
-        case VK_UP:
-            bit = kKeyMenuUp;
-            break;
-        case VK_DOWN:
-            bit = kKeyMenuDown;
-            break;
-        case VK_RETURN:
-        case VK_SPACE:
-            bit = kKeySpawnConfirm;
-            break;
-        case VK_ESCAPE:
-            bit = kKeyMenuClose;
-            break;
-        default:
-            if (vk_code >= '1' && vk_code <= '9') {
-                st->pending_quick_spawn_idx.store(
-                    static_cast<std::int32_t>(vk_code - '1'), std::memory_order_release);
-                bit = kKeySpawnConfirm;
-            }
-            break;
-        }
-    } else if (bit == 0U && st->mod_menu_open.load(std::memory_order_acquire)) {
+    if (bit == 0U && st->mod_menu_open.load(std::memory_order_acquire)) {
+        const bool on_spawner_tab =
+            (st->mod_menu_tab_atomic.load(std::memory_order_acquire) ==
+             gta6sim::adapter::vise::ModMenuState::kTabCarSpawner);
         switch (vk_code) {
         case 'Q':
             bit = kKeyTabPrev;
@@ -392,18 +350,6 @@ void VISE_CALL on_key_callback(void* user,
         case 'E':
         case VK_TAB:
             bit = kKeyTabNext;
-            break;
-        case VK_OEM_4: // '['
-            bit = kKeyGainDown;
-            break;
-        case VK_OEM_6: // ']'
-            bit = kKeyGainUp;
-            break;
-        case VK_OEM_COMMA: // ','
-            bit = kKeyLpfDown;
-            break;
-        case VK_OEM_PERIOD: // '.'
-            bit = kKeyLpfUp;
             break;
         case VK_UP:
             bit = kKeyMenuUp;
@@ -417,25 +363,66 @@ void VISE_CALL on_key_callback(void* user,
         case VK_RIGHT:
             bit = kKeyMenuRight;
             break;
+        case VK_RETURN:
+        case VK_SPACE:
+            if (on_spawner_tab) {
+                bit = kKeySpawnConfirm;
+            }
+            break;
+        case VK_OEM_4: // '['
+            if (!on_spawner_tab) {
+                bit = kKeyGainDown;
+            }
+            break;
+        case VK_OEM_6: // ']'
+            if (!on_spawner_tab) {
+                bit = kKeyGainUp;
+            }
+            break;
+        case VK_OEM_COMMA: // ','
+            if (!on_spawner_tab) {
+                bit = kKeyLpfDown;
+            }
+            break;
+        case VK_OEM_PERIOD: // '.'
+            if (!on_spawner_tab) {
+                bit = kKeyLpfUp;
+            }
+            break;
         case 'A':
-            bit = kKeyAutoFfb;
+            if (!on_spawner_tab) {
+                bit = kKeyAutoFfb;
+            }
             break;
         case 'T':
-            bit = kKeyTestFfbPulse;
+            if (!on_spawner_tab) {
+                bit = kKeyTestFfbPulse;
+            }
             break;
         case 'I':
-            bit = kKeyInvertFfb;
+            if (!on_spawner_tab) {
+                bit = kKeyInvertFfb;
+            }
             break;
         case 'B':
-            bit = kKeyToggleBrakeAxis;
+            if (!on_spawner_tab) {
+                bit = kKeyToggleBrakeAxis;
+            }
             break;
         case 'S':
-            bit = kKeySaveHwConfig;
+            if (!on_spawner_tab) {
+                bit = kKeySaveHwConfig;
+            }
             break;
         case VK_ESCAPE:
             bit = kKeyMenuClose;
             break;
         default:
+            if (on_spawner_tab && vk_code >= '1' && vk_code <= '9') {
+                st->pending_quick_spawn_idx.store(
+                    static_cast<std::int32_t>(vk_code - '1'), std::memory_order_release);
+                bit = kKeySpawnConfirm;
+            }
             break;
         }
     }
@@ -460,6 +447,18 @@ void toggle_transmission_mode(PluginState& st, bool& ctrl_dirty) {
     set_banner(st, to_seq ? "Transmission: SEQUENTIAL" : "Transmission: AUTOMATIC");
 }
 
+void probe_installed_addons(PluginState& st) {
+    std::uint64_t mask = 0ULL;
+    for (std::size_t i = 0; i < gta6sim::config::kSpawnCarCount; ++i) {
+        if (gta6sim::config::kSpawnCarCatalog[i].is_addon &&
+            st.adapter.is_model_in_cdimage(gta6sim::config::kSpawnCarCatalog[i].model_hash64)) {
+            mask |= (1ULL << i);
+        }
+    }
+    st.installed_addon_mask = mask;
+    st.addon_probe_done = true;
+}
+
 void process_pending_hotkeys(PluginState& st) {
     const std::uint32_t keys = st.pending_keys.exchange(0U, std::memory_order_acq_rel);
     if (keys == 0U) {
@@ -476,44 +475,13 @@ void process_pending_hotkeys(PluginState& st) {
     }
     if ((keys & kKeyToggleModMenu) != 0U) {
         const bool next = !st.mod_menu_open.load(std::memory_order_acquire);
+        if (next) {
+            probe_installed_addons(st);
+        }
         st.mod_menu_open.store(next, std::memory_order_release);
-        if (next) {
-            st.spawn_menu_open.store(false, std::memory_order_release);
-        }
-    }
-    if ((keys & kKeyToggleSpawner) != 0U) {
-        const bool next = !st.spawn_menu_open.load(std::memory_order_acquire);
-        if (next) {
-            // Re-probe conditional add-on cars (e.g. Mercedes-AMG GT 63) when opening F5 so
-            // add-ons appear only when actually installed in the game's streaming table.
-            std::uint64_t mask = 0ULL;
-            for (std::size_t i = 0; i < gta6sim::config::kSpawnCarCount; ++i) {
-                if (gta6sim::config::kSpawnCarCatalog[i].is_addon &&
-                    st.adapter.is_model_in_cdimage(
-                        gta6sim::config::kSpawnCarCatalog[i].model_hash64)) {
-                    mask |= (1ULL << i);
-                }
-            }
-            st.installed_addon_mask = mask;
-            st.addon_probe_done = true;
-        }
-        st.spawn_menu_open.store(next, std::memory_order_release);
-        if (next) {
-            st.mod_menu_open.store(false, std::memory_order_release);
-        }
     }
     if ((keys & kKeyMenuClose) != 0U) {
-        st.spawn_menu_open.store(false, std::memory_order_release);
         st.mod_menu_open.store(false, std::memory_order_release);
-    }
-    if ((keys & kKeyToggleTxMode) != 0U) {
-        toggle_transmission_mode(st, ctrl_dirty);
-    }
-    if ((keys & kKeyToggleViewMode) != 0U) {
-        bool now_fpv = false;
-        if (st.adapter.toggle_camera_view_mode(now_fpv)) {
-            set_banner(st, now_fpv ? "Camera: First Person (F9)" : "Camera: Third Person (F9)");
-        }
     }
     if ((keys & kKeyGainDown) != 0U) {
         st.hw_cfg.ffb_master_gain = std::clamp(st.hw_cfg.ffb_master_gain - 0.05f, 0.05f, 2.0f);
@@ -536,34 +504,33 @@ void process_pending_hotkeys(PluginState& st) {
         set_banner(st, "FFB LPF cutoff increased");
     }
 
-    const bool spawn_open_now = st.spawn_menu_open.load(std::memory_order_acquire);
     const bool mod_open_now = st.mod_menu_open.load(std::memory_order_acquire);
+    constexpr std::uint8_t kTabs = gta6sim::adapter::vise::ModMenuState::kTabCount;
     constexpr std::uint8_t kCatCount =
         static_cast<std::uint8_t>(gta6sim::config::SpawnCategory::Count);
 
-    if ((keys & kKeyTabPrev) != 0U) {
-        if (spawn_open_now) {
-            st.spawner_category = static_cast<std::uint8_t>((st.spawner_category + kCatCount - 1U) % kCatCount);
-            st.spawner_selected_entry = 0;
-        } else if (mod_open_now) {
-            constexpr std::uint8_t kTabs = gta6sim::adapter::vise::ModMenuState::kTabCount;
-            st.mod_menu_tab = static_cast<std::uint8_t>((st.mod_menu_tab + kTabs - 1U) % kTabs);
-            st.mod_menu_row = 0;
+    if (mod_open_now && (keys & kKeyTabPrev) != 0U) {
+        st.mod_menu_tab = static_cast<std::uint8_t>((st.mod_menu_tab + kTabs - 1U) % kTabs);
+        st.mod_menu_tab_atomic.store(st.mod_menu_tab, std::memory_order_release);
+        st.mod_menu_row = 0;
+        if (st.mod_menu_tab == gta6sim::adapter::vise::ModMenuState::kTabCarSpawner) {
+            probe_installed_addons(st);
         }
     }
-    if ((keys & kKeyTabNext) != 0U) {
-        if (spawn_open_now) {
-            st.spawner_category = static_cast<std::uint8_t>((st.spawner_category + 1U) % kCatCount);
-            st.spawner_selected_entry = 0;
-        } else if (mod_open_now) {
-            constexpr std::uint8_t kTabs = gta6sim::adapter::vise::ModMenuState::kTabCount;
-            st.mod_menu_tab = static_cast<std::uint8_t>((st.mod_menu_tab + 1U) % kTabs);
-            st.mod_menu_row = 0;
+    if (mod_open_now && (keys & kKeyTabNext) != 0U) {
+        st.mod_menu_tab = static_cast<std::uint8_t>((st.mod_menu_tab + 1U) % kTabs);
+        st.mod_menu_tab_atomic.store(st.mod_menu_tab, std::memory_order_release);
+        st.mod_menu_row = 0;
+        if (st.mod_menu_tab == gta6sim::adapter::vise::ModMenuState::kTabCarSpawner) {
+            probe_installed_addons(st);
         }
     }
 
+    const bool on_spawner_tab =
+        mod_open_now && (st.mod_menu_tab == gta6sim::adapter::vise::ModMenuState::kTabCarSpawner);
+
     if ((keys & kKeyMenuUp) != 0U) {
-        if (spawn_open_now) {
+        if (on_spawner_tab) {
             const auto cat = static_cast<gta6sim::config::SpawnCategory>(st.spawner_category);
             const std::int32_t count = static_cast<std::int32_t>(
                 gta6sim::config::count_cars_in_category(cat, st.installed_addon_mask));
@@ -579,7 +546,7 @@ void process_pending_hotkeys(PluginState& st) {
         }
     }
     if ((keys & kKeyMenuDown) != 0U) {
-        if (spawn_open_now) {
+        if (on_spawner_tab) {
             const auto cat = static_cast<gta6sim::config::SpawnCategory>(st.spawner_category);
             const std::int32_t count = static_cast<std::int32_t>(
                 gta6sim::config::count_cars_in_category(cat, st.installed_addon_mask));
@@ -595,11 +562,20 @@ void process_pending_hotkeys(PluginState& st) {
         }
     }
 
-    if (mod_open_now && !spawn_open_now && (keys & (kKeyMenuLeft | kKeyMenuRight)) != 0U) {
+    if (mod_open_now && (keys & (kKeyMenuLeft | kKeyMenuRight)) != 0U) {
         const float dir = ((keys & kKeyMenuRight) != 0U) ? 1.0f : -1.0f;
         const int step_i = (dir > 0.0f) ? 1 : -1;
 
-        if (st.mod_menu_tab == gta6sim::adapter::vise::ModMenuState::kTabCarSetup) {
+        if (on_spawner_tab) {
+            if ((keys & kKeyMenuLeft) != 0U) {
+                st.spawner_category =
+                    static_cast<std::uint8_t>((st.spawner_category + kCatCount - 1U) % kCatCount);
+            } else {
+                st.spawner_category =
+                    static_cast<std::uint8_t>((st.spawner_category + 1U) % kCatCount);
+            }
+            st.spawner_selected_entry = 0;
+        } else if (st.mod_menu_tab == gta6sim::adapter::vise::ModMenuState::kTabCarSetup) {
             switch (st.mod_menu_row) {
             case 0: { // Brake Bias (+/- 0.5%)
                 st.live_setup.brake_bias_delta += dir * 0.005f;
@@ -834,23 +810,10 @@ void process_pending_hotkeys(PluginState& st) {
                 set_banner(st, "Updated Tire Scrub Audio");
                 break;
             case 6:
-                st.hw_cfg.engine_audio_volume =
-                    std::clamp(st.hw_cfg.engine_audio_volume + dir * 0.05f, 0.0f, 1.0f);
-                hw_dirty = true;
-                set_banner(st, "Updated Engine Audio Layer");
-                break;
-            case 7:
                 st.live_setup.use_mph = !st.live_setup.use_mph;
                 st.ctrl_cfg.hud.use_mph = st.live_setup.use_mph;
                 ctrl_dirty = true;
                 set_banner(st, st.live_setup.use_mph ? "Speed Units: MPH" : "Speed Units: KM/H");
-                break;
-            case 8:
-                st.live_setup.auto_car_fpv = !st.live_setup.auto_car_fpv;
-                st.adapter.set_auto_car_fpv(st.live_setup.auto_car_fpv);
-                set_banner(st,
-                           st.live_setup.auto_car_fpv ? "Auto Cockpit FPV (Cars): ON"
-                                                      : "Auto Cockpit FPV (Cars): OFF");
                 break;
             default:
                 break;
@@ -902,7 +865,7 @@ void process_pending_hotkeys(PluginState& st) {
                            "Failed to write g920_default.toml.");
         }
     }
-    if ((keys & kKeySpawnConfirm) != 0U && spawn_open_now) {
+    if ((keys & kKeySpawnConfirm) != 0U && on_spawner_tab) {
         const auto cat = static_cast<gta6sim::config::SpawnCategory>(st.spawner_category);
         const std::int32_t cat_count = static_cast<std::int32_t>(
             gta6sim::config::count_cars_in_category(cat, st.installed_addon_mask));
@@ -921,7 +884,7 @@ void process_pending_hotkeys(PluginState& st) {
             const auto* car = gta6sim::config::get_car_in_category(
                 cat, static_cast<std::size_t>(target_idx), st.installed_addon_mask);
             if (car != nullptr) {
-                st.spawn_menu_open.store(false, std::memory_order_release);
+                st.mod_menu_open.store(false, std::memory_order_release);
                 if (st.adapter.request_spawn_vehicle(car->model_hash64, car->display_name)) {
                     char msg[96]{};
                     std::snprintf(msg,
@@ -1260,12 +1223,11 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
         st->adapter.set_sim_gear_ratio_sync(sim_eff_ratio, car.drivetrain.max_rpm);
     }
 
-    // Feed unified sim RPM into Logitech wheel shift LEDs and procedural tire/surface/engine audio
-    // so HUD, 3D dash tachometer (via synced effective_ratio), audio, and wheel LEDs match 1:1.
+    // Feed unified sim RPM into Logitech wheel shift LEDs and procedural tire/surface DSP
+    // so HUD, 3D dash tachometer (via synced effective_ratio), and wheel LEDs match 1:1.
     {
         const auto& step = st->controller->last_step();
         const auto& car = st->effective_car_cfg;
-        const auto& ws = st->controller->last_wheel_snapshot();
         const bool mode3_rpm_live =
             (st->ctrl_cfg.physics_mode == gta6sim::adapter::PhysicsMode::TireForceReplace) &&
             std::isfinite(step.telemetry.engine_rpm) && step.telemetry.engine_rpm > 100.0f;
@@ -1309,7 +1271,6 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
         gta6sim::audio::TireAudioInput a_in{};
         a_in.active = live_snap.in_vehicle && live_snap.is_player_driving;
         a_in.master_volume = st->hw_cfg.tire_audio_volume;
-        a_in.engine_volume = st->hw_cfg.engine_audio_volume;
         a_in.speed_mps = live_snap.speed_mps;
         a_in.front_util = step.sat.front_friction_util;
         a_in.rear_util = step.sat.rear_friction_util;
@@ -1321,11 +1282,6 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
         a_in.impact_thump = st->adapter.last_crash_thud();
         a_in.front_slip_ratio = st->adapter.last_m3_front_slip_ratio();
         a_in.rear_slip_ratio = st->adapter.last_m3_rear_slip_ratio();
-        a_in.engine_rpm = live_rpm;
-        a_in.redline_rpm = live_red;
-        a_in.throttle = ws.connected ? ws.throttle_norm : 0.0f;
-        a_in.ignition_cut = step.telemetry.ignition_cut;
-        a_in.auto_blip = step.telemetry.auto_blip;
         st->tire_audio.update(a_in);
     }
 
@@ -1610,50 +1566,41 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
         mm.throttle_max_cutoff = st->hw_cfg.throttle_max_cutoff;
         mm.clutch_max_cutoff = st->hw_cfg.clutch_max_cutoff;
         mm.tire_audio_volume = st->hw_cfg.tire_audio_volume;
-        mm.engine_audio_volume = st->hw_cfg.engine_audio_volume;
         mm.use_mph = st->live_setup.use_mph;
-        mm.auto_car_fpv = st->live_setup.auto_car_fpv;
 
-        gta6sim::config::copy_fixed_str(mm.status_banner, st->status_banner.c_str());
-    }
-    st->adapter.update_mod_menu_overlay(mm);
-
-    // Publish Categorized 26-Car Spawner Menu state (F5) to overlay render thread.
-    const bool spawn_menu_open = st->spawn_menu_open.load(std::memory_order_acquire);
-    gta6sim::adapter::vise::CarSpawnerMenuState sm{};
-    sm.open = spawn_menu_open;
-    if (spawn_menu_open) {
+        // Tab 3 — Car Spawner
         constexpr std::uint8_t kCatCount =
             static_cast<std::uint8_t>(gta6sim::config::SpawnCategory::Count);
-        sm.active_category = st->spawner_category;
-        sm.category_count = kCatCount;
+        mm.spawner_active_category = st->spawner_category;
+        mm.spawner_category_count = kCatCount;
         for (std::uint8_t c = 0U; c < kCatCount; ++c) {
             gta6sim::config::copy_fixed_str(
-                sm.category_names[c], gta6sim::config::kSpawnCategoryNames[c]);
+                mm.spawner_category_names[c], gta6sim::config::kSpawnCategoryNames[c]);
         }
         const auto active_cat = static_cast<gta6sim::config::SpawnCategory>(st->spawner_category);
         const std::size_t cat_total =
             gta6sim::config::count_cars_in_category(active_cat, st->installed_addon_mask);
-        sm.entry_count = static_cast<std::uint8_t>(
+        mm.spawner_entry_count = static_cast<std::uint8_t>(
             std::min<std::size_t>(
-                cat_total, gta6sim::adapter::vise::CarSpawnerMenuState::kMaxVisibleEntries));
-        sm.selected_entry = (sm.entry_count > 0U)
-                                ? std::clamp<std::int32_t>(
-                                      st->spawner_selected_entry,
-                                      0,
-                                      static_cast<std::int32_t>(sm.entry_count) - 1)
-                                : 0;
-        for (std::uint8_t i = 0U; i < sm.entry_count; ++i) {
+                cat_total, gta6sim::adapter::vise::ModMenuState::kMaxSpawnerEntries));
+        mm.spawner_selected_entry = (mm.spawner_entry_count > 0U)
+                                        ? std::clamp<std::int32_t>(
+                                              st->spawner_selected_entry,
+                                              0,
+                                              static_cast<std::int32_t>(mm.spawner_entry_count) - 1)
+                                        : 0;
+        for (std::uint8_t i = 0U; i < mm.spawner_entry_count; ++i) {
             const auto* car =
                 gta6sim::config::get_car_in_category(active_cat, i, st->installed_addon_mask);
             if (car != nullptr) {
-                gta6sim::config::copy_fixed_str(sm.entries[i].name, car->display_name);
-                gta6sim::config::copy_fixed_str(sm.entries[i].spec, car->spec_tag);
+                gta6sim::config::copy_fixed_str(mm.spawner_entries[i].name, car->display_name);
+                gta6sim::config::copy_fixed_str(mm.spawner_entries[i].spec, car->spec_tag);
             }
         }
-        gta6sim::config::copy_fixed_str(sm.status_banner, st->status_banner.c_str());
+
+        gta6sim::config::copy_fixed_str(mm.status_banner, st->status_banner.c_str());
     }
-    st->adapter.update_car_spawner_overlay(sm);
+    st->adapter.update_mod_menu_overlay(mm);
     st->adapter.update_toast_banner(st->status_banner.c_str());
 }
 
@@ -1724,11 +1671,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     state->wheel.set_ffb_center_gamma(state->live_setup.ffb_center_gamma);
     state->wheel.set_live_sat_mode(true);
     (void)state->wheel.initialize();
-    (void)state->tire_audio.initialize(state->cfg_root / "audio");
-    if (state->tire_audio.has_wav_bank()) {
-        state->adapter.log(gta6sim::adapter::LogLevel::Info,
-                           "Engine audio: loaded 6-band multi-RPM WAV sample bank.");
-    }
+    (void)state->tire_audio.initialize();
 
     state->ctrl_cfg.physics_mode = state->adapter.max_supported_mode();
     state->ctrl_cfg.transmission_mode = gta6sim::sim::TransmissionMode::Sequential;
@@ -1793,7 +1736,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
 
     raw_state->adapter.log(
         gta6sim::adapter::LogLevel::Info,
-        "gta6-sim loaded (F5=Car Spawner, F11=Mod Menu, F12=SEQ/AUTO, Home=DevStrip).");
+        "gta6-sim loaded (F10=Mod Menu, Home=DevStrip).");
     return VISE_OK;
 }
 

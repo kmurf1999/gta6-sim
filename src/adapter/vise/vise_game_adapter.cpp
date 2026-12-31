@@ -1994,7 +1994,6 @@ bool ViseGameAdapter::initialize(const void* vise_host_api) noexcept {
     driving_hud_has_data_.store(false, std::memory_order_release);
     hud_show_driving_.store(false, std::memory_order_release);
     mod_menu_open_.store(false, std::memory_order_release);
-    car_spawner_open_.store(false, std::memory_order_release);
     toast_visible_.store(false, std::memory_order_release);
     trace_local_.clear();
     trace_seqlock_.write(trace_local_);
@@ -2082,12 +2081,10 @@ void ViseGameAdapter::shutdown() noexcept {
     driving_hud_has_data_.store(false, std::memory_order_release);
     hud_show_driving_.store(false, std::memory_order_release);
     mod_menu_open_.store(false, std::memory_order_release);
-    car_spawner_open_.store(false, std::memory_order_release);
     toast_visible_.store(false, std::memory_order_release);
     hud_seqlock_.write(HudDrawList{});
     driving_hud_seqlock_.write(DrivingHudState{});
     mod_menu_seqlock_.write(ModMenuState{});
-    car_spawner_seqlock_.write(CarSpawnerMenuState{});
     toast_seqlock_.write(ToastBannerState{});
     trace_local_.clear();
     trace_seqlock_.write(trace_local_);
@@ -2196,20 +2193,9 @@ void ViseGameAdapter::begin_tick(double dt_s,
         disarmed_veh_lo_ = 0ULL;
         left_blinker_on_ = false;
         right_blinker_on_ = false;
-        if (auto_car_fpv_ && natives_supported_ && !cached_vehicle_excluded_ &&
-            last_veh_handle_lo_ != 0ULL) {
-            const ::vise::game::NativeInvoker inv_exit(host);
-            if (inv_exit.ready()) {
-                (void)inv_exit.invoke_void(
-                    ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
-            }
-            on_foot_cam_guard_ticks_ = 150U;
-        }
         last_model_hash64_ = 0ULL;
         last_vehicle_class_ = 0U;
         cached_vehicle_excluded_ = false;
-        excluded_cam_guard_ticks_ = 0U;
-        manual_cam_override_ = false;
         last_m3_substep_count_ = 0ULL;
         last_m3_substep_hz_ = 0.0f;
         last_m3_front_fz_n_ = 0.0f;
@@ -2259,21 +2245,10 @@ void ViseGameAdapter::begin_tick(double dt_s,
         }
     }
 
-    // 0-native instant on-foot / vehicle-exit path (with brief post-exit 3rd-person guard so slow
-    // car-exit animations never leave the player stuck in first person).
+    // 0-native instant on-foot / vehicle-exit path.
     if (ecs_probe_ok && probed_veh_ptr == 0U) {
         if (last_veh_handle_lo_ != 0ULL || linked_veh_ptr_ != 0U || cached_is_driver_) {
             teardown_on_exit();
-        }
-        if (on_foot_cam_guard_ticks_ > 0U && auto_car_fpv_ && natives_supported_) {
-            --on_foot_cam_guard_ticks_;
-            if ((on_foot_cam_guard_ticks_ % 15U) == 0U) {
-                const ::vise::game::NativeInvoker inv_cam(host);
-                if (inv_cam.ready()) {
-                    (void)inv_cam.invoke_void(
-                        ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
-                }
-            }
         }
         cached_snap_.tick_id = tick_counter_;
         cached_snap_.sim_time_s = sim_time_accum_s_;
@@ -2285,32 +2260,9 @@ void ViseGameAdapter::begin_tick(double dt_s,
     }
 
     // Non-car vehicle (plane, helicopter, boat, jetski, bike, bicycle, train):
-    // Keep camera in third person (also overrides Vodka's in-memory first_person=vehicles
-    // until next game restart) while keeping all wheel/physics/FFB/audio/HUD hooks sleeping!
+    // Keep all wheel/physics/FFB/audio/HUD hooks sleeping!
     if (ecs_probe_ok && probed_veh_ptr != 0U && probed_veh_ptr == linked_veh_ptr_ &&
         cached_vehicle_excluded_) {
-        if (natives_supported_ && !manual_cam_override_) {
-            if (excluded_cam_guard_ticks_ > 0U) {
-                --excluded_cam_guard_ticks_;
-                if ((excluded_cam_guard_ticks_ % 5U) == 0U) {
-                    const ::vise::game::NativeInvoker inv_cam(host);
-                    if (inv_cam.ready()) {
-                        (void)inv_cam.invoke_void(
-                            ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
-                    }
-                }
-            } else if ((tick_counter_ % 15U) == 0U) {
-                const ::vise::game::NativeInvoker inv_cam(host);
-                if (inv_cam.ready() &&
-                    inv_cam.call<bool>(::vise::natives::CAMERA::IS_FIRST_PERSON_CAMERA_ACTIVE,
-                                       false,
-                                       false,
-                                       false)) {
-                    (void)inv_cam.invoke_void(
-                        ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
-                }
-            }
-        }
         cached_snap_.tick_id = tick_counter_;
         cached_snap_.sim_time_s = sim_time_accum_s_;
         cached_snap_.in_vehicle = false;
@@ -2443,7 +2395,6 @@ void ViseGameAdapter::begin_tick(double dt_s,
             last_veh_handle_lo_ = vh.lo;
             last_veh_handle_hi_ = vh.hi;
             cached_vehicle_excluded_ = false;
-            manual_cam_override_ = false;
         }
 
         if (!same_vehicle || last_model_hash64_ == 0ULL) {
@@ -2475,8 +2426,6 @@ void ViseGameAdapter::begin_tick(double dt_s,
             if (ecs_probe_ok && probed_veh_ptr != 0U) {
                 linked_veh_ptr_ = probed_veh_ptr;
             }
-            (void)inv.invoke_void(::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, false);
-            excluded_cam_guard_ticks_ = 180U;
             cached_is_driver_ = false;
             cached_snap_.tick_id = tick_counter_;
             cached_snap_.sim_time_s = sim_time_accum_s_;
@@ -2495,8 +2444,7 @@ void ViseGameAdapter::begin_tick(double dt_s,
             passenger_seat_countdown_ = 30U;
         } else {
             passenger_seat_countdown_ = 0U;
-            // Disarm Jason once on driver entry so binoculars/drive-by weapons never pop up on
-            // brake, and switch into first-person cockpit view automatically for cars only.
+            // Disarm Jason once on driver entry so binoculars/drive-by weapons never pop up on brake.
             if (disarmed_veh_lo_ != vh.lo) {
                 std::uint32_t unarmed = inv.call<std::uint32_t>(
                     ::vise::natives::WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH, ped.handle());
@@ -2511,11 +2459,6 @@ void ViseGameAdapter::begin_tick(double dt_s,
                                       false,
                                       false,
                                       static_cast<std::int32_t>(4));
-                if (auto_car_fpv_) {
-                    (void)inv.invoke_void(
-                        ::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, true);
-                    on_foot_cam_guard_ticks_ = 0U;
-                }
                 disarmed_veh_lo_ = vh.lo;
             }
         }
@@ -2895,11 +2838,6 @@ void ViseGameAdapter::update_driving_hud(const DrivingHudState& state) noexcept 
 void ViseGameAdapter::update_mod_menu_overlay(const ModMenuState& state) noexcept {
     mod_menu_seqlock_.write(state);
     mod_menu_open_.store(state.open, std::memory_order_release);
-}
-
-void ViseGameAdapter::update_car_spawner_overlay(const CarSpawnerMenuState& state) noexcept {
-    car_spawner_seqlock_.write(state);
-    car_spawner_open_.store(state.open, std::memory_order_release);
 }
 
 void ViseGameAdapter::update_toast_banner(const char* text) noexcept {
@@ -4197,32 +4135,6 @@ bool ViseGameAdapter::is_model_in_cdimage(std::uint64_t model_hash64) const noex
     return inv.call<bool>(::vise::natives::STREAMING::IS_MODEL_IN_CDIMAGE, model_hash64);
 }
 
-bool ViseGameAdapter::toggle_camera_view_mode(bool& out_now_fpv) noexcept {
-    out_now_fpv = false;
-    if (!initialized_.load(std::memory_order_acquire) || !natives_supported_) {
-        return false;
-    }
-    const vise_host_api_v1* host_raw = as_host_api(api_);
-    if (host_raw == nullptr) {
-        return false;
-    }
-    const ::vise::game::NativeInvoker inv(host_raw);
-    if (!inv.ready()) {
-        return false;
-    }
-    const bool currently_fpv = inv.call<bool>(
-        ::vise::natives::CAMERA::IS_FIRST_PERSON_CAMERA_ACTIVE, false, false, false);
-    const bool next_fpv = manual_cam_override_ ? !manual_cam_fpv_ : !currently_fpv;
-    (void)inv.invoke_void(::vise::natives::CAMERA::_SET_VIEW_MODE_FIRST_PERSON, next_fpv);
-    manual_cam_override_ = true;
-    manual_cam_fpv_ = next_fpv;
-    excluded_cam_guard_ticks_ = 0U;
-    on_foot_cam_guard_ticks_ = 0U;
-    out_now_fpv = next_fpv;
-    log(LogLevel::Info, next_fpv ? "Camera toggled: First Person (F9)" : "Camera toggled: Third Person (F9)");
-    return true;
-}
-
 void ViseGameAdapter::set_wheel_aux_controls(bool horn,
                                              bool lights,
                                              bool radio,
@@ -4504,7 +4416,6 @@ void ViseGameAdapter::render_hud(const void* vise_draw_api) noexcept {
     }
 
     const bool show_mod_menu = mod_menu_open_.load(std::memory_order_acquire);
-    const bool show_car_spawner = car_spawner_open_.load(std::memory_order_acquire);
     const bool show_driving = hud_show_driving_.load(std::memory_order_acquire);
 
     bool use_legacy_dev_hud = false;
@@ -4613,12 +4524,7 @@ void ViseGameAdapter::render_hud(const void* vise_draw_api) noexcept {
         }
     }
 
-    if (show_car_spawner) {
-        CarSpawnerMenuState sm{};
-        if (car_spawner_seqlock_.try_read(sm) && sm.open) {
-            draw_car_spawner_menu(draw, sm);
-        }
-    } else if (show_mod_menu) {
+    if (show_mod_menu) {
         ModMenuState mm{};
         if (mod_menu_seqlock_.try_read(mm) && mm.open) {
             draw_mod_menu(draw, mm);

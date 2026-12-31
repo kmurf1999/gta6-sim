@@ -20,14 +20,13 @@ An iRacing-inspired closed-loop driving simulation, 250 Hz DirectInput8 Force Fe
   - Single-clock 250 Hz DirectInput8 FFB driven directly from front-tire self-aligning torque (pneumatic + mechanical trail), 2nd-order Butterworth LPF, slew-rate limiter, soft-knee compressor, active damping, speed-scaled dry-scrub damper, and 900°/per-car soft-lock walls.
   - Declarative wheel profile table ([src/input/wheel_profiles.hpp](src/input/wheel_profiles.hpp)) supporting **Logitech** (G923 Xbox/PS, G920, G29, G27, G25, DFGT, G PRO), **Thrustmaster** (T300RS, TX, T-GT, T150, TMX, T248, T500RS, T818), **Fanatec** (CSL DD, CSW v2.5, CSL Elite, Podium DD1/DD2), **MOZA**, **Simagic**, **Simucube**, **CAMMUS**, plus a **generic DirectInput8 FFB wheel fallback**.
   - **Conflict-Free Logitech RPM Shift LEDs** via the official Logitech DirectInput `Escape` driver path (serialized cleanly with FFB on G HUB — zero raw HID handle contention).
-- **In-Cockpit Tire & Surface Audio:**
-  - Warm low-mid in-cockpit front understeer & progressive scrub DSP, rear oversteer/skid howl, gravel pebble crunch, standing-water spray, kerb thumps, and chassis crash booms.
-- **Clean HUD, 3-Tab Mod Menu & Car Spawner:**
+- **In-Cockpit Tire & Surface Audio (Paired with Synced Native Engine Audio):**
+  - Warm low-mid in-cockpit front understeer & progressive scrub DSP, rear oversteer/skid howl, gravel pebble crunch, standing-water spray, kerb thumps, and chassis crash booms—while GTA VI's native per-car engine sound stays synced to Mode 3 RPM & gear shifts.
+- **Clean HUD & Unified `F10` 4-Tab Mod Menu:**
   - Compact bottom-right gear/RPM/speed/bias/TC/surface cluster + live iRacing-style scrolling pedal/steering trace chart.
-  - **`F11` 3-Tab Mod Menu:** Live in-car Black Box (`Car Setup`), `Wheel & FFB` tuning, and `Pedals & Audio` calibration (saves to `configs/hardware/g920_default.toml`).
-  - **`F5` Categorized Car Spawner:** 26 tuned stock GTA VI cars across 5 categories (`Super`, `Sports`, `Muscle`, `Classics`, `Rally & SUV`) + automatic conditional detection for supported add-on cars (including **2024 Mercedes-AMG GT 63 `gt63`** and **2023 Audi R8 V10 Performance `r8`** when installed via Valet).
-- **Car-Only Smart Bypass:**
-  - Automatically sleeps (0-native bypass, third-person camera, zero FFB/HUD/audio interference) when entering planes, helicopters, boats, jetskis, motorcycles, bicycles, or trains.
+  - **`F10` 4-Tab Mod Menu:** Live in-car Black Box (`Car Setup`, including `SEQ / AUTO` transmission), `Wheel & FFB` tuning, `Pedals & Audio` calibration (saves to `configs/hardware/g920_default.toml`), and a built-in **`Car Spawner`** tab with 26 tuned stock GTA VI cars across 5 categories (`Super`, `Sports`, `Muscle`, `Classics`, `Rally & SUV`) + automatic conditional detection for supported add-on cars (including **2024 Mercedes-AMG GT 63 `gt63`** and **2023 Audi R8 V10 Performance `r8`** when installed via Valet).
+- **Car-Only Smart Bypass (Zero Camera Overrides):**
+  - Automatically sleeps (0-native bypass, zero FFB/HUD/audio interference) when entering planes, helicopters, boats, jetskis, motorcycles, bicycles, or trains—and never overrides or locks your game camera view mode.
 
 ---
 
@@ -37,7 +36,7 @@ An iRacing-inspired closed-loop driving simulation, 250 Hz DirectInput8 Force Fe
 2. **VISE `v1.2+`** (bundled with **Vodka Continued**)
 3. **Steering Wheel Driver:**
    - Logitech wheels: Install **Logitech G HUB**, set Operating Range to **900°**, and keep **Centering Spring OFF**.
-   - Other brands (Thrustmaster / Fanatec / MOZA / Simagic): Set driver rotation to **900°** (or match your `Max Wheel Angle` in `F11`).
+   - Other brands (Thrustmaster / Fanatec / MOZA / Simagic): Set driver rotation to **900°** (or match your `Max Wheel Angle` in `F10`).
 
 ---
 
@@ -55,7 +54,7 @@ An iRacing-inspired closed-loop driving simulation, 250 Hz DirectInput8 Force Fe
            └── hardware/g920_default.toml
    ```
 2. Launch GTA VI `1.0.2.1` with your steering wheel plugged in.
-3. Hop into any car — press **`F11`** to tune FFB/pedals (and **`S`** inside `F11` to save your hardware config), or **`F5`** to spawn any of the 26+ tuned cars.
+3. Hop into any car — press **`F10`** to tune FFB/pedals, switch `SEQ / AUTO`, or open the **`Car Spawner`** tab (press **`S`** inside `F10` to save your hardware config).
 
 ---
 
@@ -64,10 +63,7 @@ An iRacing-inspired closed-loop driving simulation, 250 Hz DirectInput8 Force Fe
 ### Keyboard Shortcuts
 | Key | Action |
 |---|---|
-| **`F5`** | Categorized Car Spawner (`←/→` category, `↑/↓` car, `Enter` or `1–9` spawn) |
-| **`F9`** | Instant **First-Person ↔ Third-Person** camera toggle (cars, bikes, aircraft, boats, or on foot) |
-| **`F11`** | 3-Tab Mod Menu (`←/→` adjust, `↑/↓` row, `Q/E` or `Tab` switch tab, `S` save, `A` Auto-FFB) |
-| **`F12`** | Toggle **Sequential (`SEQ`)** / **Automatic (`AUTO`)** transmission |
+| **`F10`** | Unified 4-Tab Mod Menu (`Q/E` or `Tab` switch tab, `↑/↓` select, `←/→` adjust or change spawner category, `Enter`/`1–9` spawn car, `A` Auto-FFB, `S` save) |
 | **`Home`** | Toggle compact dev telemetry strip |
 
 ### Logitech G923 Xbox / G920 Wheel Controls
@@ -90,7 +86,7 @@ An iRacing-inspired closed-loop driving simulation, 250 Hz DirectInput8 Force Fe
 ## Adding Support for More Wheels or Add-On Cars
 
 - **New Wheel Model:** Add a single line to `kWheelProfiles[]` in [`src/input/wheel_profiles.hpp`](src/input/wheel_profiles.hpp) with its USB `(VID, PID)`, FFB polarity default, and paddle/handbrake button masks. Unlisted DirectInput8 FFB wheels also connect automatically via the generic fallback.
-- **New Add-On Car:** Drop a tuned `configs/cars/0x<16-hex-mm3-64>.toml` file in `plugins/configs/cars/` and add one `is_addon = true` entry in [`src/config/car_spawn_catalog.hpp`](src/config/car_spawn_catalog.hpp) — it will automatically appear in `F5` only when installed via Valet/CarLoader.
+- **New Add-On Car:** Drop a tuned `configs/cars/0x<16-hex-mm3-64>.toml` file in `plugins/configs/cars/` and add one `is_addon = true` entry in [`src/config/car_spawn_catalog.hpp`](src/config/car_spawn_catalog.hpp) — it will automatically appear in **`F10` → `Car Spawner`** only when installed via Valet/CarLoader.
 
 ---
 

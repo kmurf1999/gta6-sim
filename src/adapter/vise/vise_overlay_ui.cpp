@@ -479,7 +479,7 @@ void build_mod_menu_rows(const ModMenuState& st,
         return;
     }
 
-    // Tab 2: Pedals & Audio (8 rows)
+    // Tab 2: Pedals & Audio (7 rows)
     out_count = ModMenuState::kPedalsAudioRowCount;
 
     // 0: Brake Max Cutoff
@@ -523,20 +523,9 @@ void build_mod_menu_rows(const ModMenuState& st,
         rows[5].value, sizeof(rows[5].value), "%.0f%%", static_cast<double>(taud * 100.0f));
     rows[5].bar_ratio = math::clamp(taud, 0.0f, 1.0f);
 
-    // 6: Engine Audio Layer
-    const float eaud = math::clamp(sanitize(st.engine_audio_volume), 0.0f, 1.5f);
-    rows[6].label = "Engine Audio Layer";
-    std::snprintf(
-        rows[6].value, sizeof(rows[6].value), "%.0f%%", static_cast<double>(eaud * 100.0f));
-    rows[6].bar_ratio = math::clamp(eaud, 0.0f, 1.0f);
-
-    // 7: Speed Units
-    rows[7].label = "Speed Units";
-    std::snprintf(rows[7].value, sizeof(rows[7].value), "%s", st.use_mph ? "MPH" : "KM/H");
-
-    // 8: Auto Cockpit FPV (Cars Only)
-    rows[8].label = "Auto Cockpit FPV (Cars)";
-    std::snprintf(rows[8].value, sizeof(rows[8].value), "%s", st.auto_car_fpv ? "ON" : "OFF");
+    // 6: Speed Units
+    rows[6].label = "Speed Units";
+    std::snprintf(rows[6].value, sizeof(rows[6].value), "%s", st.use_mph ? "MPH" : "KM/H");
 }
 
 } // namespace
@@ -909,7 +898,7 @@ void draw_driving_hud(const ::vise_draw_api_v1* draw, const DrivingHudState& st)
 }
 
 // =============================================================================
-// 1. Clean Tabbed Mod Menu (F11)
+// 1. Unified 4-Tab Mod Menu (F10)
 // =============================================================================
 void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) noexcept {
     if (!draw_api_valid(draw) || !state.open) {
@@ -918,13 +907,29 @@ void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) no
 
     const std::uint8_t tab =
         (state.active_tab < ModMenuState::kTabCount) ? state.active_tab : ModMenuState::kTabCarSetup;
+    const bool is_spawner_tab = (tab == ModMenuState::kTabCarSpawner);
 
     MenuRowItem rows[10]{};
     std::int32_t row_count = 0;
-    build_mod_menu_rows(state, tab, rows, row_count);
+    if (!is_spawner_tab) {
+        build_mod_menu_rows(state, tab, rows, row_count);
+    }
 
     const std::int32_t sel_row =
         (row_count > 0) ? std::clamp(state.selected_row, 0, row_count - 1) : -1;
+
+    const std::uint8_t cat_count = std::clamp<std::uint8_t>(
+        state.spawner_category_count, 1U, ModMenuState::kMaxSpawnerCategories);
+    const std::uint8_t active_cat =
+        (state.spawner_active_category < cat_count) ? state.spawner_active_category : 0U;
+    const std::uint8_t entry_count =
+        std::min<std::uint8_t>(state.spawner_entry_count, ModMenuState::kMaxSpawnerEntries);
+    const std::int32_t sel_entry = (entry_count > 0U)
+                                       ? std::clamp<std::int32_t>(
+                                             state.spawner_selected_entry,
+                                             0,
+                                             static_cast<std::int32_t>(entry_count) - 1)
+                                       : -1;
 
     const bool show_live_wheel = (tab == ModMenuState::kTabWheelFfb);
     const bool show_live_pedals = (tab == ModMenuState::kTabPedalsAudio);
@@ -932,19 +937,27 @@ void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) no
 
     constexpr float kPx = 28.0f;
     constexpr float kPy = 28.0f;
-    constexpr float kPw = 568.0f;
+    constexpr float kPw = 620.0f;
     constexpr float kPad = 18.0f;
     constexpr float kHeaderH = 54.0f;
     constexpr float kTabBarH = 34.0f;
     constexpr float kRowH = 26.0f;
     constexpr float kRowPitch = 28.0f;
+    constexpr float kCatBarH = 30.0f;
+    constexpr float kSpawnRowH = 28.0f;
+    constexpr float kSpawnRowPitch = 30.0f;
     const float live_h = show_live_wheel ? 66.0f : (show_live_pedals ? 86.0f : 0.0f);
     const float status_h = has_status ? 32.0f : 0.0f;
     constexpr float kFooterH = 34.0f;
 
-    const float ph = 14.0f + kHeaderH + 10.0f + kTabBarH + 12.0f +
-                     static_cast<float>(row_count) * kRowPitch +
-                     (live_h > 0.0f ? (live_h + 10.0f) : 0.0f) +
+    const float spawner_list_h =
+        (entry_count > 0U) ? (static_cast<float>(entry_count) * kSpawnRowPitch) : 44.0f;
+    const float body_h =
+        is_spawner_tab
+            ? (kCatBarH + 12.0f + spawner_list_h)
+            : (static_cast<float>(row_count) * kRowPitch + (live_h > 0.0f ? (live_h + 10.0f) : 0.0f));
+
+    const float ph = 14.0f + kHeaderH + 10.0f + kTabBarH + 12.0f + body_h +
                      (status_h > 0.0f ? (status_h + 6.0f) : 0.0f) + kFooterH;
 
     // Frosted dark glass shell
@@ -957,8 +970,8 @@ void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) no
     // -------------------------------------------------------------------------
     // Header Band: Title, Car Name & Clean Status Pills (ZERO Debug Clutter)
     // -------------------------------------------------------------------------
-    ui_text(draw, x, y, "GTA6-SIM", 17.5f, VISE_TEXT_WEIGHT_BOLD, kColTextPrimary);
-    ui_text(draw, x + 94.0f, y + 3.0f, "MOD MENU", 12.5f, VISE_TEXT_WEIGHT_SEMIBOLD, kColCyan);
+    ui_text(draw, x, y, "APEX VI", 17.5f, VISE_TEXT_WEIGHT_BOLD, kColTextPrimary);
+    ui_text(draw, x + 78.0f, y + 3.0f, "MOD MENU", 12.5f, VISE_TEXT_WEIGHT_SEMIBOLD, kColCyan);
 
     const char* subtitle = "On Foot";
     if (state.in_vehicle) {
@@ -1015,26 +1028,26 @@ void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) no
     y += kHeaderH;
 
     // -------------------------------------------------------------------------
-    // 3 Sleek Pill Tabs: [Q/E]  CAR SETUP  |  WHEEL & FFB  |  PEDALS & AUDIO
+    // 4 Sleek Pill Tabs: [Q] CAR SETUP | WHEEL & FFB | PEDALS & AUDIO | CAR SPAWNER [E]
     // -------------------------------------------------------------------------
     y += 4.0f;
     ui_rect(draw, x, y, inner_w, kTabBarH, kColTabBarBg, 7.0f);
     ui_rect_outline(draw, x, y, inner_w, kTabBarH, kColDivider, 7.0f, 1.0f);
 
-    constexpr float kKeyHintW = 34.0f;
+    constexpr float kKeyHintW = 32.0f;
     ui_text(draw,
-            x + 17.0f,
+            x + 16.0f,
             y + 9.0f,
             "[Q]",
-            11.5f,
+            11.2f,
             VISE_TEXT_WEIGHT_SEMIBOLD,
             kColTextMuted,
             VISE_TEXT_ALIGN_CENTER);
     ui_text(draw,
-            x + inner_w - 17.0f,
+            x + inner_w - 16.0f,
             y + 9.0f,
             "[E]",
-            11.5f,
+            11.2f,
             VISE_TEXT_WEIGHT_SEMIBOLD,
             kColTextMuted,
             VISE_TEXT_ALIGN_CENTER);
@@ -1042,11 +1055,14 @@ void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) no
     const float tabs_x = x + kKeyHintW;
     const float tabs_w = inner_w - 2.0f * kKeyHintW;
     constexpr float kTabGap = 4.0f;
-    const float tab_w = (tabs_w - 2.0f * kTabGap) / 3.0f;
+    const float tab_w =
+        (tabs_w - static_cast<float>(ModMenuState::kTabCount - 1U) * kTabGap) /
+        static_cast<float>(ModMenuState::kTabCount);
     static constexpr const char* kTabLabels[ModMenuState::kTabCount] = {
         "CAR SETUP",
         "WHEEL & FFB",
         "PEDALS & AUDIO",
+        "CAR SPAWNER",
     };
 
     for (std::uint8_t t = 0U; t < ModMenuState::kTabCount; ++t) {
@@ -1054,13 +1070,13 @@ void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) no
         const bool active = (t == tab);
         if (active) {
             ui_rect(draw, tx, y + 3.0f, tab_w, kTabBarH - 6.0f, kColTabActive, 5.0f);
-            ui_rect(draw, tx + 10.0f, y + kTabBarH - 4.0f, tab_w - 20.0f, 2.5f, kColCyan, 1.0f);
+            ui_rect(draw, tx + 8.0f, y + kTabBarH - 4.0f, tab_w - 16.0f, 2.5f, kColCyan, 1.0f);
         }
         ui_text(draw,
                 tx + 0.5f * tab_w,
-                y + 9.0f,
+                y + 9.5f,
                 kTabLabels[t],
-                12.5f,
+                11.6f,
                 active ? VISE_TEXT_WEIGHT_BOLD : VISE_TEXT_WEIGHT_SEMIBOLD,
                 active ? kColTextPrimary : kColTextMuted,
                 VISE_TEXT_ALIGN_CENTER);
@@ -1068,163 +1084,296 @@ void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) no
 
     y += kTabBarH + 14.0f;
 
-    // -------------------------------------------------------------------------
-    // Generous Tuning Row List (26px row height, alternating zebra, value pills)
-    // -------------------------------------------------------------------------
-    constexpr float kValPillW = 166.0f;
-    constexpr float kValPillH = 21.0f;
+    if (is_spawner_tab) {
+        // ---------------------------------------------------------------------
+        // Tab 3: Categorized Car Spawner (Category Pills + Numbered Vehicle List)
+        // ---------------------------------------------------------------------
+        ui_rect(draw, x, y, inner_w, kCatBarH, kColCardInset, 6.0f);
+        ui_rect_outline(draw, x, y, inner_w, kCatBarH, kColDivider, 6.0f, 1.0f);
 
-    for (std::int32_t i = 0; i < row_count; ++i) {
-        const bool sel = (i == sel_row);
-        if (sel) {
-            ui_rect(draw, x - 4.0f, y, inner_w + 8.0f, kRowH, kColRowSelBg, 6.0f);
-            ui_rect_outline(draw, x - 4.0f, y, inner_w + 8.0f, kRowH, kColRowSelOut, 6.0f, 1.0f);
-            ui_rect(draw, x - 4.0f, y + 4.0f, 3.0f, kRowH - 8.0f, kColCyan, 1.5f);
-        } else if ((i & 1) != 0) {
-            ui_rect(draw, x - 4.0f, y, inner_w + 8.0f, kRowH, kColRowZebra, 4.0f);
+        static constexpr const char* kDefaultCatNames[ModMenuState::kMaxSpawnerCategories] = {
+            "SUPER",
+            "SPORTS",
+            "MUSCLE",
+            "CLASSICS",
+            "RALLY/SUV",
+        };
+
+        constexpr float kCatPad = 4.0f;
+        constexpr float kCatGap = 4.0f;
+        const float cat_w =
+            (inner_w - 2.0f * kCatPad - kCatGap * static_cast<float>(cat_count - 1U)) /
+            static_cast<float>(cat_count);
+
+        for (std::uint8_t c = 0U; c < cat_count; ++c) {
+            const float cx = x + kCatPad + static_cast<float>(c) * (cat_w + kCatGap);
+            const bool active = (c == active_cat);
+            if (active) {
+                ui_rect(draw, cx, y + 3.0f, cat_w, kCatBarH - 6.0f, kColTabActive, 4.0f);
+                ui_rect(draw, cx + 8.0f, y + kCatBarH - 4.0f, cat_w - 16.0f, 2.0f, kColValGold, 1.0f);
+            }
+            const char* cname = (state.spawner_category_names[c][0] != '\0')
+                                    ? state.spawner_category_names[c]
+                                    : kDefaultCatNames[c];
+            ui_text(draw,
+                    cx + 0.5f * cat_w,
+                    y + 7.5f,
+                    cname,
+                    11.5f,
+                    active ? VISE_TEXT_WEIGHT_BOLD : VISE_TEXT_WEIGHT_SEMIBOLD,
+                    active ? kColTextPrimary : kColTextMuted,
+                    VISE_TEXT_ALIGN_CENTER);
         }
 
-        // Row label
-        ui_text(draw,
-                x + 10.0f,
-                y + 5.0f,
-                rows[i].label,
-                13.5f,
-                sel ? VISE_TEXT_WEIGHT_SEMIBOLD : VISE_TEXT_WEIGHT_REGULAR,
-                sel ? kColTextPrimary : kColTextSecondary,
-                VISE_TEXT_ALIGN_LEFT);
+        y += kCatBarH + 12.0f;
 
-        // Right-aligned value pill
-        const float pill_x = x + inner_w - kValPillW;
-        const float pill_y = y + 0.5f * (kRowH - kValPillH);
-        ui_rect(draw, pill_x, pill_y, kValPillW, kValPillH, sel ? kColPillSel : kColPillIdle, 5.0f);
+        if (entry_count == 0U) {
+            ui_text(draw,
+                    kPx + 0.5f * kPw,
+                    y + 10.0f,
+                    "No vehicles in this category",
+                    13.0f,
+                    VISE_TEXT_WEIGHT_REGULAR,
+                    kColTextMuted,
+                    VISE_TEXT_ALIGN_CENTER);
+            y += 44.0f;
+        } else {
+            for (std::uint8_t i = 0U; i < entry_count; ++i) {
+                const bool sel = (static_cast<std::int32_t>(i) == sel_entry);
+                if (sel) {
+                    ui_rect(draw, x - 4.0f, y, inner_w + 8.0f, kSpawnRowH, kColRowSelBg, 6.0f);
+                    ui_rect_outline(
+                        draw, x - 4.0f, y, inner_w + 8.0f, kSpawnRowH, kColRowSelOut, 6.0f, 1.0f);
+                    ui_rect(draw, x - 4.0f, y + 4.0f, 3.0f, kSpawnRowH - 8.0f, kColCyan, 1.5f);
+                } else if ((i & 1U) != 0U) {
+                    ui_rect(draw, x - 4.0f, y, inner_w + 8.0f, kSpawnRowH, kColRowZebra, 4.0f);
+                }
 
-        if (rows[i].bar_ratio >= 0.0f) {
-            const float fill_w = (kValPillW - 8.0f) * math::clamp(rows[i].bar_ratio, 0.0f, 1.0f);
-            if (fill_w > 1.0f) {
+                // Sleek number badge [1]..[9], [0]
+                char idx_buf[8]{};
+                const unsigned disp_num = (i < 9U) ? static_cast<unsigned>(i + 1U) : 0U;
+                std::snprintf(idx_buf, sizeof(idx_buf), "%u", disp_num);
                 ui_rect(draw,
-                        pill_x + 4.0f,
-                        pill_y + kValPillH - 2.5f,
-                        fill_w,
-                        2.0f,
-                        sel ? kColValGold : Rgba{0.220f, 0.741f, 0.973f, 0.65f},
-                        1.0f);
+                        x + 6.0f,
+                        y + 3.5f,
+                        22.0f,
+                        21.0f,
+                        sel ? Rgba{0.114f, 0.306f, 0.545f, 0.95f} : kColPillIdle,
+                        4.0f);
+                ui_text(draw,
+                        x + 17.0f,
+                        y + 7.0f,
+                        idx_buf,
+                        12.0f,
+                        VISE_TEXT_WEIGHT_BOLD,
+                        sel ? kColTextPrimary : kColTextMuted,
+                        VISE_TEXT_ALIGN_CENTER);
+
+                // Car Name
+                const char* car_label = (state.spawner_entries[i].name[0] != '\0')
+                                            ? state.spawner_entries[i].name
+                                            : "Unnamed Vehicle";
+                ui_text(draw,
+                        x + 38.0f,
+                        y + 6.0f,
+                        car_label,
+                        13.5f,
+                        sel ? VISE_TEXT_WEIGHT_BOLD : VISE_TEXT_WEIGHT_REGULAR,
+                        sel ? kColTextPrimary : kColTextSecondary,
+                        VISE_TEXT_ALIGN_LEFT);
+
+                // Layout / Power Spec Pill on Right
+                if (state.spawner_entries[i].spec[0] != '\0') {
+                    float spec_w = 0.0f;
+                    float spec_h = 0.0f;
+                    ui_measure_text(draw,
+                                    state.spawner_entries[i].spec,
+                                    11.6f,
+                                    VISE_TEXT_WEIGHT_SEMIBOLD,
+                                    spec_w,
+                                    spec_h);
+                    const float pill_w = math::clamp(spec_w + 18.0f, 96.0f, 232.0f);
+                    const float pill_x = x + inner_w - pill_w;
+                    ui_rect(draw,
+                            pill_x,
+                            y + 3.5f,
+                            pill_w,
+                            21.0f,
+                            sel ? kColPillSel : kColPillIdle,
+                            5.0f);
+                    ui_text(draw,
+                            pill_x + pill_w - 9.0f,
+                            y + 7.0f,
+                            state.spawner_entries[i].spec,
+                            11.6f,
+                            VISE_TEXT_WEIGHT_SEMIBOLD,
+                            sel ? kColValGold : kColValCyan,
+                            VISE_TEXT_ALIGN_RIGHT);
+                }
+
+                y += kSpawnRowPitch;
             }
         }
+    } else {
+        // ---------------------------------------------------------------------
+        // Tabs 0-2: Generous Tuning Row List (26px row height, value pills)
+        // ---------------------------------------------------------------------
+        constexpr float kValPillW = 166.0f;
+        constexpr float kValPillH = 21.0f;
 
-        if (sel) {
+        for (std::int32_t i = 0; i < row_count; ++i) {
+            const bool sel = (i == sel_row);
+            if (sel) {
+                ui_rect(draw, x - 4.0f, y, inner_w + 8.0f, kRowH, kColRowSelBg, 6.0f);
+                ui_rect_outline(draw, x - 4.0f, y, inner_w + 8.0f, kRowH, kColRowSelOut, 6.0f, 1.0f);
+                ui_rect(draw, x - 4.0f, y + 4.0f, 3.0f, kRowH - 8.0f, kColCyan, 1.5f);
+            } else if ((i & 1) != 0) {
+                ui_rect(draw, x - 4.0f, y, inner_w + 8.0f, kRowH, kColRowZebra, 4.0f);
+            }
+
+            // Row label
             ui_text(draw,
-                    pill_x + 8.0f,
-                    pill_y + 3.0f,
-                    "<",
-                    12.5f,
-                    VISE_TEXT_WEIGHT_BOLD,
-                    kColCyan,
+                    x + 10.0f,
+                    y + 5.0f,
+                    rows[i].label,
+                    13.5f,
+                    sel ? VISE_TEXT_WEIGHT_SEMIBOLD : VISE_TEXT_WEIGHT_REGULAR,
+                    sel ? kColTextPrimary : kColTextSecondary,
                     VISE_TEXT_ALIGN_LEFT);
-            ui_text(draw,
-                    pill_x + kValPillW - 8.0f,
-                    pill_y + 3.0f,
-                    ">",
-                    12.5f,
-                    VISE_TEXT_WEIGHT_BOLD,
-                    kColCyan,
-                    VISE_TEXT_ALIGN_RIGHT);
-            ui_text(draw,
-                    pill_x + 0.5f * kValPillW,
-                    pill_y + 3.0f,
-                    rows[i].value,
-                    12.8f,
-                    VISE_TEXT_WEIGHT_BOLD,
-                    kColValGold,
-                    VISE_TEXT_ALIGN_CENTER);
-        } else {
-            ui_text(draw,
-                    pill_x + kValPillW - 10.0f,
-                    pill_y + 3.0f,
-                    rows[i].value,
-                    12.5f,
-                    VISE_TEXT_WEIGHT_SEMIBOLD,
-                    kColValCyan,
-                    VISE_TEXT_ALIGN_RIGHT);
+
+            // Right-aligned value pill
+            const float pill_x = x + inner_w - kValPillW;
+            const float pill_y = y + 0.5f * (kRowH - kValPillH);
+            ui_rect(draw, pill_x, pill_y, kValPillW, kValPillH, sel ? kColPillSel : kColPillIdle, 5.0f);
+
+            if (rows[i].bar_ratio >= 0.0f) {
+                const float fill_w = (kValPillW - 8.0f) * math::clamp(rows[i].bar_ratio, 0.0f, 1.0f);
+                if (fill_w > 1.0f) {
+                    ui_rect(draw,
+                            pill_x + 4.0f,
+                            pill_y + kValPillH - 2.5f,
+                            fill_w,
+                            2.0f,
+                            sel ? kColValGold : Rgba{0.220f, 0.741f, 0.973f, 0.65f},
+                            1.0f);
+                }
+            }
+
+            if (sel) {
+                ui_text(draw,
+                        pill_x + 8.0f,
+                        pill_y + 3.0f,
+                        "<",
+                        12.5f,
+                        VISE_TEXT_WEIGHT_BOLD,
+                        kColCyan,
+                        VISE_TEXT_ALIGN_LEFT);
+                ui_text(draw,
+                        pill_x + kValPillW - 8.0f,
+                        pill_y + 3.0f,
+                        ">",
+                        12.5f,
+                        VISE_TEXT_WEIGHT_BOLD,
+                        kColCyan,
+                        VISE_TEXT_ALIGN_RIGHT);
+                ui_text(draw,
+                        pill_x + 0.5f * kValPillW,
+                        pill_y + 3.0f,
+                        rows[i].value,
+                        12.8f,
+                        VISE_TEXT_WEIGHT_BOLD,
+                        kColValGold,
+                        VISE_TEXT_ALIGN_CENTER);
+            } else {
+                ui_text(draw,
+                        pill_x + kValPillW - 10.0f,
+                        pill_y + 3.0f,
+                        rows[i].value,
+                        12.5f,
+                        VISE_TEXT_WEIGHT_SEMIBOLD,
+                        kColValCyan,
+                        VISE_TEXT_ALIGN_RIGHT);
+            }
+
+            y += kRowPitch;
         }
 
-        y += kRowPitch;
-    }
+        // ---------------------------------------------------------------------
+        // Live Compact Bar Visualizer (ONLY on Tab 1: Wheel & Tab 2: Pedals)
+        // ---------------------------------------------------------------------
+        if (show_live_wheel) {
+            y += 8.0f;
+            ui_rect(draw, x, y, inner_w, live_h, kColCardInset, 7.0f);
+            ui_rect_outline(draw, x, y, inner_w, live_h, kColDivider, 7.0f, 1.0f);
 
-    // -------------------------------------------------------------------------
-    // Live Compact Bar Visualizer (ONLY on Tab 1: Wheel & Tab 2: Pedals)
-    // -------------------------------------------------------------------------
-    if (show_live_wheel) {
-        y += 8.0f;
-        ui_rect(draw, x, y, inner_w, live_h, kColCardInset, 7.0f);
-        ui_rect_outline(draw, x, y, inner_w, live_h, kColDivider, 7.0f, 1.0f);
+            const float mx = x + 12.0f;
+            const float label_w = 72.0f;
+            const float val_col_w = 78.0f;
+            const float bar_w = std::max(60.0f, inner_w - 24.0f - label_w - val_col_w);
+            const float half_lock = (sanitize(state.wheel_lock_deg) >= 180.0f)
+                                        ? (0.5f * sanitize(state.wheel_lock_deg))
+                                        : 270.0f;
+            const float steer_deg = sanitize(state.steer_deg);
 
-        const float mx = x + 12.0f;
-        const float label_w = 72.0f;
-        const float val_col_w = 78.0f;
-        const float bar_w = std::max(60.0f, inner_w - 24.0f - label_w - val_col_w);
-        const float half_lock =
-            (sanitize(state.wheel_lock_deg) >= 180.0f) ? (0.5f * sanitize(state.wheel_lock_deg)) : 270.0f;
-        const float steer_deg = sanitize(state.steer_deg);
+            char steer_txt[32]{};
+            std::snprintf(steer_txt, sizeof(steer_txt), "%+6.1f deg", static_cast<double>(steer_deg));
+            draw_compact_centered_meter(draw,
+                                        mx,
+                                        y + 12.0f,
+                                        label_w,
+                                        bar_w,
+                                        11.0f,
+                                        "STEER",
+                                        steer_txt,
+                                        steer_deg / std::max(half_lock, 45.0f),
+                                        kColCyan);
 
-        char steer_txt[32]{};
-        std::snprintf(steer_txt, sizeof(steer_txt), "%+6.1f deg", static_cast<double>(steer_deg));
-        draw_compact_centered_meter(draw,
-                                    mx,
-                                    y + 12.0f,
-                                    label_w,
-                                    bar_w,
-                                    11.0f,
-                                    "STEER",
-                                    steer_txt,
-                                    steer_deg / std::max(half_lock, 45.0f),
-                                    kColCyan);
+            const float ffb_out = math::clamp(sanitize(state.ffb_torque_sent), -1.0f, 1.0f);
+            char ffb_txt[32]{};
+            std::snprintf(ffb_txt,
+                          sizeof(ffb_txt),
+                          "%+4.0f%%%s",
+                          static_cast<double>(ffb_out * 100.0f),
+                          state.ffb_clipping ? " CLIP" : "");
+            draw_compact_centered_meter(draw,
+                                        mx,
+                                        y + 39.0f,
+                                        label_w,
+                                        bar_w,
+                                        11.0f,
+                                        "FFB OUT",
+                                        ffb_txt,
+                                        ffb_out,
+                                        state.ffb_clipping ? kColRed : kColAmber);
+            y += live_h;
+        } else if (show_live_pedals) {
+            y += 8.0f;
+            ui_rect(draw, x, y, inner_w, live_h, kColCardInset, 7.0f);
+            ui_rect_outline(draw, x, y, inner_w, live_h, kColDivider, 7.0f, 1.0f);
 
-        const float ffb_out = math::clamp(sanitize(state.ffb_torque_sent), -1.0f, 1.0f);
-        char ffb_txt[32]{};
-        std::snprintf(ffb_txt,
-                      sizeof(ffb_txt),
-                      "%+4.0f%%%s",
-                      static_cast<double>(ffb_out * 100.0f),
-                      state.ffb_clipping ? " CLIP" : "");
-        draw_compact_centered_meter(draw,
-                                    mx,
-                                    y + 39.0f,
-                                    label_w,
-                                    bar_w,
-                                    11.0f,
-                                    "FFB OUT",
-                                    ffb_txt,
-                                    ffb_out,
-                                    state.ffb_clipping ? kColRed : kColAmber);
-        y += live_h;
-    } else if (show_live_pedals) {
-        y += 8.0f;
-        ui_rect(draw, x, y, inner_w, live_h, kColCardInset, 7.0f);
-        ui_rect_outline(draw, x, y, inner_w, live_h, kColDivider, 7.0f, 1.0f);
+            const float mx = x + 12.0f;
+            const float label_w = 78.0f;
+            const float val_col_w = 52.0f;
+            const float bar_w = std::max(60.0f, inner_w - 24.0f - label_w - val_col_w);
 
-        const float mx = x + 12.0f;
-        const float label_w = 78.0f;
-        const float val_col_w = 52.0f;
-        const float bar_w = std::max(60.0f, inner_w - 24.0f - label_w - val_col_w);
+            const float thr = math::clamp(sanitize(state.throttle_norm), 0.0f, 1.0f);
+            const float brk = math::clamp(sanitize(state.brake_norm), 0.0f, 1.0f);
+            const float clu = math::clamp(sanitize(state.clutch_norm), 0.0f, 1.0f);
 
-        const float thr = math::clamp(sanitize(state.throttle_norm), 0.0f, 1.0f);
-        const float brk = math::clamp(sanitize(state.brake_norm), 0.0f, 1.0f);
-        const float clu = math::clamp(sanitize(state.clutch_norm), 0.0f, 1.0f);
+            char pct_buf[16]{};
+            std::snprintf(pct_buf, sizeof(pct_buf), "%3.0f%%", static_cast<double>(thr * 100.0f));
+            draw_compact_meter(
+                draw, mx, y + 11.0f, label_w, bar_w, 10.0f, "THROTTLE", pct_buf, thr, kColGreen);
 
-        char pct_buf[16]{};
-        std::snprintf(pct_buf, sizeof(pct_buf), "%3.0f%%", static_cast<double>(thr * 100.0f));
-        draw_compact_meter(
-            draw, mx, y + 11.0f, label_w, bar_w, 10.0f, "THROTTLE", pct_buf, thr, kColGreen);
+            std::snprintf(pct_buf, sizeof(pct_buf), "%3.0f%%", static_cast<double>(brk * 100.0f));
+            draw_compact_meter(
+                draw, mx, y + 36.0f, label_w, bar_w, 10.0f, "BRAKE", pct_buf, brk, kColRed);
 
-        std::snprintf(pct_buf, sizeof(pct_buf), "%3.0f%%", static_cast<double>(brk * 100.0f));
-        draw_compact_meter(
-            draw, mx, y + 36.0f, label_w, bar_w, 10.0f, "BRAKE", pct_buf, brk, kColRed);
-
-        std::snprintf(pct_buf, sizeof(pct_buf), "%3.0f%%", static_cast<double>(clu * 100.0f));
-        draw_compact_meter(
-            draw, mx, y + 61.0f, label_w, bar_w, 10.0f, "CLUTCH", pct_buf, clu, kColBlue);
-        y += live_h;
+            std::snprintf(pct_buf, sizeof(pct_buf), "%3.0f%%", static_cast<double>(clu * 100.0f));
+            draw_compact_meter(
+                draw, mx, y + 61.0f, label_w, bar_w, 10.0f, "CLUTCH", pct_buf, clu, kColBlue);
+            y += live_h;
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -1246,14 +1395,16 @@ void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) no
     }
 
     // -------------------------------------------------------------------------
-    // Super Clean 1-Line Footer
+    // Super Clean 1-Line Context-Aware Footer
     // -------------------------------------------------------------------------
     const float footer_y = kPy + ph - kFooterH + 4.0f;
     ui_line(draw, x, footer_y, x + inner_w, footer_y, kColDivider, 1.0f);
     ui_text(draw,
             kPx + 0.5f * kPw,
             footer_y + 9.0f,
-            "[Q/E] Tab   [Up/Down] Select   [Left/Right] Adjust   [A] Auto-FFB   [S] Save   [F11] Close",
+            is_spawner_tab
+                ? "[Q/E] Tab   [Left/Right] Category   [Up/Down] Car   [Enter/1-9] Spawn   [F10/Esc] Close"
+                : "[Q/E] Tab   [Up/Down] Select   [Left/Right] Adjust   [A] Auto-FFB   [S] Save   [F10] Close",
             11.2f,
             VISE_TEXT_WEIGHT_REGULAR,
             kColTextMuted,
@@ -1261,217 +1412,7 @@ void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) no
 }
 
 // =============================================================================
-// 2. Categorized Car Spawner Menu (F5)
-// =============================================================================
-void draw_car_spawner_menu(const ::vise_draw_api_v1* draw,
-                           const CarSpawnerMenuState& state) noexcept {
-    if (!draw_api_valid(draw) || !state.open) {
-        return;
-    }
-
-    const std::uint8_t cat_count = std::clamp<std::uint8_t>(
-        state.category_count, 1U, CarSpawnerMenuState::kMaxCategories);
-    const std::uint8_t active_cat =
-        (state.active_category < cat_count) ? state.active_category : 0U;
-    const std::uint8_t entry_count =
-        std::min<std::uint8_t>(state.entry_count, CarSpawnerMenuState::kMaxVisibleEntries);
-    const std::int32_t sel_entry = (entry_count > 0U)
-                                       ? std::clamp<std::int32_t>(
-                                             state.selected_entry, 0, static_cast<std::int32_t>(entry_count) - 1)
-                                       : -1;
-    const bool has_status = (state.status_banner[0] != '\0');
-
-    constexpr float kPx = 28.0f;
-    constexpr float kPy = 28.0f;
-    constexpr float kPw = 592.0f;
-    constexpr float kPad = 18.0f;
-    constexpr float kHeaderH = 52.0f;
-    constexpr float kCatBarH = 32.0f;
-    constexpr float kRowH = 29.0f;
-    constexpr float kRowPitch = 31.0f;
-    constexpr float kFooterH = 34.0f;
-
-    const float list_h =
-        (entry_count > 0U) ? (static_cast<float>(entry_count) * kRowPitch) : 44.0f;
-    const float status_h = has_status ? 34.0f : 0.0f;
-    const float ph = 14.0f + kHeaderH + 8.0f + kCatBarH + 14.0f + list_h + status_h + kFooterH;
-
-    ui_panel_shell(draw, kPx, kPy, kPw, ph, 10.0f);
-
-    const float x = kPx + kPad;
-    const float inner_w = kPw - 2.0f * kPad;
-    float y = kPy + 14.0f;
-
-    // Header
-    ui_text(draw, x, y, "CAR SPAWNER", 17.5f, VISE_TEXT_WEIGHT_BOLD, kColTextPrimary);
-    ui_badge_pill(draw,
-                  kPx + kPw - kPad - 44.0f,
-                  y + 1.0f,
-                  44.0f,
-                  21.0f,
-                  "F5",
-                  Rgba{0.055f, 0.227f, 0.329f, 0.92f},
-                  kColValCyan);
-    ui_text(draw,
-            x,
-            y + 25.0f,
-            "Spawn any tuned vehicle ahead of you with automatic physics profile loading",
-            12.0f,
-            VISE_TEXT_WEIGHT_REGULAR,
-            kColTextMuted);
-    y += kHeaderH + 4.0f;
-
-    // Category Pill Bar
-    ui_rect(draw, x, y, inner_w, kCatBarH, kColTabBarBg, 7.0f);
-    ui_rect_outline(draw, x, y, inner_w, kCatBarH, kColDivider, 7.0f, 1.0f);
-
-    static constexpr const char* kDefaultCatNames[CarSpawnerMenuState::kMaxCategories] = {
-        "SUPER",
-        "SPORTS",
-        "MUSCLE",
-        "CLASSICS",
-        "RALLY/SUV",
-    };
-
-    constexpr float kCatPad = 4.0f;
-    constexpr float kCatGap = 4.0f;
-    const float cat_w =
-        (inner_w - 2.0f * kCatPad - kCatGap * static_cast<float>(cat_count - 1U)) /
-        static_cast<float>(cat_count);
-
-    for (std::uint8_t c = 0U; c < cat_count; ++c) {
-        const float cx = x + kCatPad + static_cast<float>(c) * (cat_w + kCatGap);
-        const bool active = (c == active_cat);
-        if (active) {
-            ui_rect(draw, cx, y + 3.0f, cat_w, kCatBarH - 6.0f, kColTabActive, 5.0f);
-            ui_rect(draw, cx + 8.0f, y + kCatBarH - 4.0f, cat_w - 16.0f, 2.5f, kColCyan, 1.0f);
-        }
-        const char* cname = (state.category_names[c][0] != '\0') ? state.category_names[c]
-                                                                 : kDefaultCatNames[c];
-        ui_text(draw,
-                cx + 0.5f * cat_w,
-                y + 8.5f,
-                cname,
-                12.0f,
-                active ? VISE_TEXT_WEIGHT_BOLD : VISE_TEXT_WEIGHT_SEMIBOLD,
-                active ? kColTextPrimary : kColTextMuted,
-                VISE_TEXT_ALIGN_CENTER);
-    }
-
-    y += kCatBarH + 14.0f;
-
-    // Numbered Car Entries
-    if (entry_count == 0U) {
-        ui_text(draw,
-                kPx + 0.5f * kPw,
-                y + 10.0f,
-                "No vehicles in this category",
-                13.0f,
-                VISE_TEXT_WEIGHT_REGULAR,
-                kColTextMuted,
-                VISE_TEXT_ALIGN_CENTER);
-    } else {
-        for (std::uint8_t i = 0U; i < entry_count; ++i) {
-            const bool sel = (static_cast<std::int32_t>(i) == sel_entry);
-            if (sel) {
-                ui_rect(draw, x - 4.0f, y, inner_w + 8.0f, kRowH, kColRowSelBg, 6.0f);
-                ui_rect_outline(
-                    draw, x - 4.0f, y, inner_w + 8.0f, kRowH, kColRowSelOut, 6.0f, 1.0f);
-                ui_rect(draw, x - 4.0f, y + 4.0f, 3.0f, kRowH - 8.0f, kColCyan, 1.5f);
-            } else if ((i & 1U) != 0U) {
-                ui_rect(draw, x - 4.0f, y, inner_w + 8.0f, kRowH, kColRowZebra, 4.0f);
-            }
-
-            // Sleek number badge [1]..[9], [0]
-            char idx_buf[8]{};
-            const unsigned disp_num = (i < 9U) ? static_cast<unsigned>(i + 1U) : 0U;
-            std::snprintf(idx_buf, sizeof(idx_buf), "%u", disp_num);
-            ui_rect(draw,
-                    x + 6.0f,
-                    y + 4.0f,
-                    22.0f,
-                    21.0f,
-                    sel ? Rgba{0.114f, 0.306f, 0.545f, 0.95f} : kColPillIdle,
-                    4.0f);
-            ui_text(draw,
-                    x + 17.0f,
-                    y + 7.5f,
-                    idx_buf,
-                    12.0f,
-                    VISE_TEXT_WEIGHT_BOLD,
-                    sel ? kColTextPrimary : kColTextMuted,
-                    VISE_TEXT_ALIGN_CENTER);
-
-            // Car Name
-            const char* car_label =
-                (state.entries[i].name[0] != '\0') ? state.entries[i].name : "Unnamed Vehicle";
-            ui_text(draw,
-                    x + 38.0f,
-                    y + 6.5f,
-                    car_label,
-                    13.8f,
-                    sel ? VISE_TEXT_WEIGHT_BOLD : VISE_TEXT_WEIGHT_REGULAR,
-                    sel ? kColTextPrimary : kColTextSecondary,
-                    VISE_TEXT_ALIGN_LEFT);
-
-            // Layout / Power Spec Pill on Right
-            if (state.entries[i].spec[0] != '\0') {
-                float spec_w = 0.0f;
-                float spec_h = 0.0f;
-                ui_measure_text(
-                    draw, state.entries[i].spec, 11.8f, VISE_TEXT_WEIGHT_SEMIBOLD, spec_w, spec_h);
-                const float pill_w = math::clamp(spec_w + 18.0f, 96.0f, 224.0f);
-                const float pill_x = x + inner_w - pill_w;
-                ui_rect(draw,
-                        pill_x,
-                        y + 4.0f,
-                        pill_w,
-                        21.0f,
-                        sel ? kColPillSel : kColPillIdle,
-                        5.0f);
-                ui_text(draw,
-                        pill_x + pill_w - 9.0f,
-                        y + 7.5f,
-                        state.entries[i].spec,
-                        11.8f,
-                        VISE_TEXT_WEIGHT_SEMIBOLD,
-                        sel ? kColValGold : kColValCyan,
-                        VISE_TEXT_ALIGN_RIGHT);
-            }
-
-            y += kRowPitch;
-        }
-    }
-
-    if (has_status) {
-        y += 4.0f;
-        ui_rect(draw, x, y, inner_w, 26.0f, Rgba{0.075f, 0.175f, 0.255f, 0.92f}, 5.0f);
-        ui_rect(draw, x, y + 3.0f, 3.0f, 20.0f, kColValGold, 1.5f);
-        ui_text(draw,
-                x + 12.0f,
-                y + 5.5f,
-                state.status_banner,
-                12.2f,
-                VISE_TEXT_WEIGHT_SEMIBOLD,
-                kColValGold,
-                VISE_TEXT_ALIGN_LEFT);
-    }
-
-    // Crisp 1-line footer
-    const float footer_y = kPy + ph - kFooterH + 4.0f;
-    ui_line(draw, x, footer_y, x + inner_w, footer_y, kColDivider, 1.0f);
-    ui_text(draw,
-            kPx + 0.5f * kPw,
-            footer_y + 9.0f,
-            "[Left/Right] Category   [Up/Down] Car   [Enter/1-9] Spawn   [F5/Esc] Close",
-            11.4f,
-            VISE_TEXT_WEIGHT_REGULAR,
-            kColTextMuted,
-            VISE_TEXT_ALIGN_CENTER);
-}
-
-// =============================================================================
-// 3. Polished Compact iRacing-Style Scrolling Input Trace Chart (+ Live C/B/T)
+// 2. Polished Compact iRacing-Style Scrolling Input Trace Chart (+ Live C/B/T)
 // =============================================================================
 void draw_input_trace_chart(const ::vise_draw_api_v1* draw,
                             const InputChartState& chart,

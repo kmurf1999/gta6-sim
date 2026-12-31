@@ -600,7 +600,6 @@ bool validate_g920_hardware_config(const G920HardwareConfig& cfg,
     check_positive(cfg.ffb_slew_rate_per_s, "ffb.slew_rate_per_s", errors);
     check_non_negative(cfg.ffb_soft_lock_stiffness, "ffb.soft_lock_stiffness", errors);
     check_range(cfg.tire_audio_volume, 0.0f, 1.0f, "audio.tire_scrub_volume", errors);
-    check_range(cfg.engine_audio_volume, 0.0f, 1.0f, "audio.engine_volume", errors);
 
     if (cfg.brake_rubber_curve.count < 2 ||
         cfg.brake_rubber_curve.count > cfg.brake_rubber_curve.points.size()) {
@@ -649,7 +648,6 @@ bool load_g920_hardware_config(const fs::path& path,
         !read_float_opt(doc, "ffb.slew_rate_per_s", cfg.ffb_slew_rate_per_s, err) ||
         !read_float_opt(doc, "ffb.soft_lock_stiffness", cfg.ffb_soft_lock_stiffness, err) ||
         !read_float_opt(doc, "audio.tire_scrub_volume", cfg.tire_audio_volume, err) ||
-        !read_float_opt(doc, "audio.engine_volume", cfg.engine_audio_volume, err) ||
         !read_bool_opt(doc, "ffb.invert", cfg.invert_ffb, err) ||
         !read_bool_opt(doc, "ffb.enable_wheelcheck_lut", cfg.enable_wheelcheck_lut, err) ||
         !read_str_opt(doc, "ffb.wheelcheck_lut_path", cfg.wheelcheck_lut_path, err)) {
