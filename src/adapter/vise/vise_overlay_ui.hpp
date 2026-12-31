@@ -17,7 +17,7 @@ struct ModMenuState {
     static constexpr std::uint8_t kTabCarSpawner = 3U;
     static constexpr std::uint8_t kTabCount = 4U;
 
-    static constexpr std::int32_t kCarSetupRowCount = 7;
+    static constexpr std::int32_t kCarSetupRowCount = 8;
     static constexpr std::int32_t kWheelFfbRowCount = 9;
     static constexpr std::int32_t kPedalsAudioRowCount = 7;
 
@@ -66,14 +66,15 @@ struct ModMenuState {
     float ffb_torque_sent = 0.0f; // [-1, +1]
     bool ffb_clipping = false;
 
-    // Tab 0 — Car Setup (In-Car Black Box, 7 rows)
+    // Tab 0 — Car Setup (In-Car Black Box, 8 rows)
     float brake_bias_pct = 60.0f;          // Row 0: Front % (e.g. 59.0%)
     std::uint8_t abs_mode = 0U;            // Row 1: 0=Car Default, 1=ON, 2=OFF
     std::int8_t tc_level = 0;              // Row 2: 0=OFF, 1..5=TC 1..TC 5
     float lsd_power_lock_pct = 55.0f;      // Row 3: Diff Power Lock % (e.g. 58%)
     float rear_grip_balance_delta = 0.0f;  // Row 4: [-0.15, +0.15] <0 Oversteer, 0 Neutral, >0 Understeer
-    // Row 5: Transmission (uses sequential_mode)
-    // Row 6: Physics & Tire Model (uses physics_mode + use_pacejka)
+    float car_ffb_scale = 1.00f;           // Row 5: Per-Car FFB Scale [0.40, 1.60]
+    // Row 6: Transmission (uses sequential_mode)
+    // Row 7: Physics & Tire Model (uses physics_mode + use_pacejka)
 
     // Tab 1 — Wheel & FFB (9 rows)
     float ffb_master_gain = 0.45f;         // Row 0: FFB Strength (%)

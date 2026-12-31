@@ -206,8 +206,12 @@ struct G920HardwareConfig {
     float ffb_lpf_cutoff_hz = 22.0f;
     float ffb_slew_rate_per_s = 6.0f;
     float ffb_soft_lock_stiffness = 0.60f;
+    float ffb_center_gamma = 1.00f;  // [0.60, 1.25] nonlinear center feel
     float tire_audio_volume = 0.55f; // [0, 1] procedural understeer/oversteer tire-scrub audio
     bool invert_ffb = true;
+    bool rpm_leds_enabled = true;
+    bool use_mph = true;
+    bool sequential_mode = true;
     bool enable_wheelcheck_lut = false;
     char wheelcheck_lut_path[128]{};
     Curve2D<32> wheelcheck_lut{};

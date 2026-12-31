@@ -141,8 +141,10 @@ struct HookSharedState {
     std::atomic<float> native_engine_rpm{0.0f};
     std::atomic<float> native_top_rpm{0.0f};
     std::atomic<float> native_effective_ratio{0.0f};
+    std::atomic<float> synced_effective_ratio{0.0f};
     std::atomic<std::int32_t> native_engaged_gear{0}; // -1=R, 1..N=fwd, 0=unknown
     std::atomic<std::int32_t> native_fwd_gears{0};
+    std::atomic<std::uint64_t> gb_hook_hits{0ULL};
 };
 
 HookSharedState g_hooks{};
@@ -197,8 +199,11 @@ void reset_hook_targets() noexcept {
     g_hooks.clutch_engagement.store(1.0f, std::memory_order_relaxed);
     g_hooks.native_engine_rpm.store(0.0f, std::memory_order_relaxed);
     g_hooks.native_top_rpm.store(0.0f, std::memory_order_relaxed);
+    g_hooks.native_effective_ratio.store(0.0f, std::memory_order_relaxed);
+    g_hooks.synced_effective_ratio.store(0.0f, std::memory_order_relaxed);
     g_hooks.native_engaged_gear.store(0, std::memory_order_relaxed);
     g_hooks.native_fwd_gears.store(0, std::memory_order_relaxed);
+    g_hooks.gb_hook_hits.store(0ULL, std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline bool ptr_looks_valid(std::uintptr_t p) noexcept {
@@ -542,6 +547,10 @@ std::uint64_t __cdecl detour_base_gearbox(void* gb,
     } else if (clutch_eng < 0.30f) {
         *reinterpret_cast<float*>(p + kOffsetGbClutchMul) = 0.0f;
     } else if (cmd_gear >= 1 && !high_gear_stall_bog) {
+        // Snap GTA VI's engaged/wanted gear directly to our Mode 3 gear so 3D digital gear
+        // indicators never lag or stick behind native shift cooldown timers.
+        *wanted_ptr = held_native;
+        *engaged_ptr = held_native;
         // Sync GTA VI's native engine effective gear ratio (+0x84) to our Mode 3 sim gear ratio
         // scaled by (native_top_rpm / sim_max_rpm) so the car's 3D dashboard tachometer needle
         // and native engine pitch track our HUD RPM & 6/7/8-speed shifts 1:1 on stock & add-on cars.
@@ -553,9 +562,11 @@ std::uint64_t __cdecl detour_base_gearbox(void* gb,
             const float synced_eff =
                 math::clamp(sim_eff * (native_top / sim_max), 0.5f, 35.0f);
             *reinterpret_cast<float*>(p + kOffsetGbEffectiveRatio) = synced_eff;
+            g_hooks.synced_effective_ratio.store(synced_eff, std::memory_order_relaxed);
         }
     }
 
+    g_hooks.gb_hook_hits.fetch_add(1ULL, std::memory_order_relaxed);
     *lowest_ptr = saved_lo;
     *highest_ptr = saved_hi;
     return ret;
@@ -1674,6 +1685,8 @@ void ViseGameAdapter::clear_ecs_link(bool deactivate_hooks) noexcept {
     linked_dt_sim_ = 0U;
     linked_gb_ = 0U;
     ecs_refresh_countdown_ = 0U;
+    gb_fast_retries_ = 0U;
+    gb_diag_logged_ = false;
     for (auto& p : linked_cwheels_) {
         p = 0U;
     }
@@ -1695,19 +1708,48 @@ void ViseGameAdapter::refresh_ecs_vehicle_link() noexcept {
         return;
     }
 
-    // Fast path: when already cleanly linked to the active vehicle, skip VirtualQuery entirely!
+    // Fast path: when already cleanly linked to the active vehicle, skip VirtualQuery entirely
+    // except for a zero-cost SEH check every 15 ticks in case RAGE reallocated DrivetrainSim/gb.
     if (linked_veh_ptr_ != 0U && linked_comp32_ != 0U && linked_cwheels_[0] != 0U &&
         linked_gb_ != 0U) {
-        return;
+        if (ecs_refresh_countdown_ > 0U) {
+            --ecs_refresh_countdown_;
+            return;
+        }
+        ecs_refresh_countdown_ = 15U;
+        std::uintptr_t cur_sim = 0U;
+        std::uintptr_t cur_gb = 0U;
+        __try {
+            cur_sim = *reinterpret_cast<const std::uintptr_t*>(linked_comp32_ + kOffsetDtSim);
+            if (ptr_looks_valid(cur_sim)) {
+                cur_gb = *reinterpret_cast<const std::uintptr_t*>(cur_sim + kOffsetSimGearbox);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            cur_sim = 0U;
+            cur_gb = 0U;
+        }
+        if (cur_sim == linked_dt_sim_ && cur_gb == linked_gb_) {
+            return;
+        }
+        // DrivetrainSim / BaseGearbox pointer changed -> fall through and refresh link!
+        linked_dt_sim_ = 0U;
+        linked_gb_ = 0U;
     }
 
-    // Throttle VirtualQuery re-validation for EV / partial links (e.g., linked_gb_ == 0).
+    // Throttle VirtualQuery re-validation for EV / partial links (e.g., linked_gb_ == 0):
+    // retry quickly (every 8 ticks) for the first 10 attempts right after spawn/reload, then
+    // back off to every 60 ticks for true electric vehicles that have no BaseGearbox.
     if (linked_veh_ptr_ != 0U && linked_comp32_ != 0U && linked_cwheels_[0] != 0U &&
         ecs_refresh_countdown_ > 0U) {
         --ecs_refresh_countdown_;
         return;
     }
-    ecs_refresh_countdown_ = 60U;
+    if (linked_gb_ == 0U && gb_fast_retries_ < 10U) {
+        ++gb_fast_retries_;
+        ecs_refresh_countdown_ = 8U;
+    } else {
+        ecs_refresh_countdown_ = 60U;
+    }
 
     const std::uintptr_t ped_slot = resolve_rva(module_base_, kRvaGLocalPed);
     if (!ped_slot_verified_) {
@@ -1910,6 +1952,10 @@ void ViseGameAdapter::refresh_ecs_vehicle_link() noexcept {
 
     if (changed) {
         m3_diag_logged_ = false;
+        gb_diag_logged_ = false;
+        if (gb_out != 0U) {
+            gb_fast_retries_ = 0U;
+        }
         char buf[240]{};
         if (cw_ptrs[0] == 0U) {
             std::snprintf(buf,
@@ -2826,6 +2872,24 @@ void ViseGameAdapter::begin_tick(double dt_s,
         }
         if (live_gear != 0) {
             cached_snap_.current_gear = live_gear;
+        }
+        if (!gb_diag_logged_ && linked_gb_ != 0U &&
+            g_hooks.gb_hook_hits.load(std::memory_order_relaxed) > 0ULL) {
+            gb_diag_logged_ = true;
+            char gbuf[240]{};
+            std::snprintf(
+                gbuf,
+                sizeof(gbuf),
+                "GBDIAG: model=0x%016llX fwd_gears=%d eng=%d cmd=%d nat_rpm=%.0f/%.0f orig_eff=%.2f sync_eff=%.2f",
+                static_cast<unsigned long long>(last_model_hash64_),
+                static_cast<int>(g_hooks.native_fwd_gears.load(std::memory_order_relaxed)),
+                static_cast<int>(live_gear),
+                static_cast<int>(g_hooks.target_gear.load(std::memory_order_relaxed)),
+                static_cast<double>(live_rpm),
+                static_cast<double>(live_top),
+                static_cast<double>(g_hooks.native_effective_ratio.load(std::memory_order_relaxed)),
+                static_cast<double>(g_hooks.synced_effective_ratio.load(std::memory_order_relaxed)));
+            log(LogLevel::Info, gbuf);
         }
     }
 }

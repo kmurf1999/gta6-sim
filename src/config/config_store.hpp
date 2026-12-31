@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "config/car_config.hpp"
+#include "config/live_setup_overrides.hpp"
 #include "config/toml_parser.hpp"
 
 namespace gta6sim::config {
@@ -26,6 +27,20 @@ bool validate_g920_hardware_config(const G920HardwareConfig& cfg,
 bool load_g920_hardware_config(const std::filesystem::path& path,
                                G920HardwareConfig& out,
                                std::string& err);
+
+/// Loads saved per-car setup overrides from `<config_root>/setups/<profile_name>.toml`.
+/// Returns true if a saved setup existed and loaded cleanly; false if missing or invalid
+/// (leaving per-car fields at defaults on missing file, with `err` empty when simply absent).
+bool load_car_setup_overrides(const std::filesystem::path& config_root,
+                              const std::string& profile_name,
+                              LiveSetupOverrides& io_ov,
+                              std::string& err);
+
+/// Atomically writes per-car setup overrides to `<config_root>/setups/<profile_name>.toml`.
+bool save_car_setup_overrides(const std::filesystem::path& config_root,
+                              const std::string& profile_name,
+                              const LiveSetupOverrides& ov,
+                              std::string& err);
 
 class HotReloadCarConfig {
 public:

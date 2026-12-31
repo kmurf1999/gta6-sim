@@ -52,7 +52,7 @@
   - Native GTA VI engine audio & 3D cockpit tachometer needles stay synced 1:1 with our Mode 3 sim RPM and gear shifts.
 - **Clean iRacing-Style HUD & Unified `F10` 4-Tab Mod Menu:**
   - Frosted-glass bottom-right telemetry cluster (Gear, RPM/Redline, `MPH`/`KM/H`, Brake Bias, TC, ABS, FFB Clipping, live Surface tag) paired with a live scrolling **Throttle / Brake / Clutch / Steering trace chart** + vertical pedal bars.
-  - **`F10` 4-Tab Mod Menu:** Live `Car Setup` Black Box (including `SEQ / AUTO` transmission toggle), `Wheel & FFB` tuning (with live Steer/FFB clipping meter), `Pedals & Audio` calibration (with live C/B/T bars & G920/G923 brake rubber-cone force curve—saves directly to `plugins/configs/hardware/g920_default.toml`), and a built-in **`Car Spawner`** tab with **26 tuned stock cars** across 5 classes + auto-detected supported add-on cars.
+  - **`F10` 4-Tab Mod Menu:** Live `Car Setup` Black Box (including per-car `Car FFB Scale` and `SEQ / AUTO` transmission), `Wheel & FFB` tuning (with live Steer/FFB clipping meter), `Pedals & Audio` calibration (with live C/B/T bars & G920/G923 brake rubber-cone force curve), plain-English hover descriptions for every setting, automatic **per-car setup saving** (`plugins/configs/setups/<car>.toml` + global `g920_default.toml` on **`S`**), and a built-in **`Car Spawner`** tab with **26 tuned stock cars** across 5 classes + auto-detected supported add-on cars.
 - **Plug-and-Play Multi-Wheel Auto-Detection:**
   - Built-in USB `(VID, PID)` profile table auto-configures FFB polarity, paddles, handbrake, and LEDs across Logitech, Thrustmaster, Fanatec, MOZA, Simagic, Simucube, CAMMUS, and any generic DirectInput8 FFB wheel.
 - **Smart Non-Car Bypass (Zero Camera Overrides):**

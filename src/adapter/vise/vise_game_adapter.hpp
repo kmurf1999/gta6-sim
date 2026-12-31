@@ -245,6 +245,7 @@ private:
     std::uintptr_t cached_ped_ptr_ = 0;
     bool ped_slot_verified_ = false;
     std::uint32_t ecs_refresh_countdown_ = 0;
+    std::uint8_t gb_fast_retries_ = 0;
     std::uint32_t passenger_seat_countdown_ = 0;
     std::uint32_t m3_stale_ticks_ = 0;
     bool cached_is_driver_ = false;
@@ -257,6 +258,7 @@ private:
     float last_m3_substep_hz_ = 0.0f;
     float last_m3_front_fz_n_ = 0.0f;
     bool m3_diag_logged_ = false;
+    bool gb_diag_logged_ = false;
     std::atomic<bool> initialized_{false};
     bool pe_verified_ = false;
     bool hooks_supported_ = false;
