@@ -992,7 +992,7 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
     const float b_frac = front_weight_frac;        // CG distance from rear axle / L
     float cy_front = params.tires.cornering_stiffness_front_n_rad * mass_scale;
     float cy_rear = params.tires.cornering_stiffness_rear_n_rad * mass_scale;
-    const float min_stable_rear_cy = cy_front * (a_frac / std::max(b_frac, 0.25f)) * 1.18f;
+    const float min_stable_rear_cy = cy_front * (a_frac / std::max(b_frac, 0.25f)) * 1.05f;
     if (cy_rear < min_stable_rear_cy) {
         cy_rear = min_stable_rear_cy;
     }
@@ -1004,8 +1004,11 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
 
     // Zero-sum static weight-bias alignment (matches configured real-car F/R weight distribution
     // even when GTA VI's native chassis differs, e.g. Comet S2 46/54 vs real 911 GT3 RS 40/60)
-    // plus accel-only launch squat supplement (GTA VI's native suspension already dives under
-    // braking, so applying negative transfer here would double-count dive and starve rear grip).
+    // plus asymmetric longitudinal weight-transfer supplement:
+    //  - Accel (+g): +4.8%/g per wheel rearward squat for authentic RWD/rear-engine launch dig.
+    //  - Trail braking (-g, capped cleanly at 0.50g): gentle +3.2%/g nose-loading (~6.4% axle
+    //    shift max) so light 15-30% trail braking pivots the car smoothly on its nose while hard
+    //    1.3g straight-line stops never double-count dive or starve rear stability.
     if (wi == 0U) {
         const float fx_sum = g_m3_tel_scratch.app_fx_n[0] + g_m3_tel_scratch.app_fx_n[1] +
                              g_m3_tel_scratch.app_fx_n[2] + g_m3_tel_scratch.app_fx_n[3];
@@ -1021,8 +1024,10 @@ void __cdecl detour_apply_wheel_tire_force(std::uint8_t* ctx,
     const float bias_delta_fz = math::clamp(
         target_static_corner - static_fz_corner, -0.25f * static_fz_corner, 0.25f * static_fz_corner);
     const float squat_g = std::max(g_m3_long_g_ema, 0.0f);
+    const float dive_g = math::clamp(-g_m3_long_g_ema, 0.0f, 0.50f);
     const float xfer_corner_fz =
-        (is_front ? -1.0f : 1.0f) * (0.048f * static_total_fz * squat_g);
+        (is_front ? -1.0f : 1.0f) *
+        (static_total_fz * (0.048f * squat_g - 0.032f * dive_g));
     const float fz_balanced =
         (fz_n > 200.0f) ? math::clamp(fz_n + bias_delta_fz + xfer_corner_fz, 0.35f * fz_n, 1.85f * fz_n)
                         : fz_n;
