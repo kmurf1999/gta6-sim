@@ -231,7 +231,8 @@ template <std::size_t N>
     oss << "[wheel]\n";
     oss << "range_deg = " << hw.wheel_range_deg << "\n";
     oss << "lock_deg = " << hw.wheel_lock_deg << "\n";
-    oss << "steer_deadzone = " << hw.steer_deadzone << "\n\n";
+    oss << "steer_deadzone = " << hw.steer_deadzone << "\n";
+    oss << "rpm_leds_enabled = " << (hw.rpm_leds_enabled ? "true" : "false") << "\n\n";
     oss << "[pedals]\n";
     oss << "throttle_deadzone = " << hw.throttle_deadzone << "\n";
     oss << "throttle_max_cutoff = " << hw.throttle_max_cutoff << "\n";
@@ -257,11 +258,16 @@ template <std::size_t N>
     oss << "lpf_cutoff_hz = " << hw.ffb_lpf_cutoff_hz << "\n";
     oss << "slew_rate_per_s = " << hw.ffb_slew_rate_per_s << "\n";
     oss << "soft_lock_stiffness = " << hw.ffb_soft_lock_stiffness << "\n";
+    oss << "center_gamma = " << hw.ffb_center_gamma << "\n";
     oss << "invert = " << (hw.invert_ffb ? "true" : "false") << "\n";
     oss << "enable_wheelcheck_lut = " << (hw.enable_wheelcheck_lut ? "true" : "false") << "\n";
     oss << "wheelcheck_lut_path = \"" << hw.wheelcheck_lut_path << "\"\n\n";
     oss << "[audio]\n";
-    oss << "tire_scrub_volume = " << hw.tire_audio_volume << "\n";
+    oss << "tire_scrub_volume = " << hw.tire_audio_volume << "\n\n";
+    oss << "[hud]\n";
+    oss << "use_mph = " << (hw.use_mph ? "true" : "false") << "\n\n";
+    oss << "[drivetrain]\n";
+    oss << "sequential_mode = " << (hw.sequential_mode ? "true" : "false") << "\n";
 
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
@@ -659,11 +665,25 @@ void process_pending_hotkeys(PluginState& st) {
                 }
                 break;
             }
-            case 5: { // Transmission (SEQ / AUTO)
-                toggle_transmission_mode(st, ctrl_dirty);
+            case 5: { // Car FFB Scale (Per-Car Gain Trim, +/- 5%)
+                st.live_setup.ffb_gain_scale += dir * 0.05f;
+                gta6sim::config::clamp_live_setup(st.live_setup);
+                st.setup_dirty = true;
+                char msg[64]{};
+                std::snprintf(msg,
+                              sizeof(msg),
+                              "Car FFB Scale: %.0f%% (press S to save)",
+                              static_cast<double>(st.live_setup.ffb_gain_scale * 100.0f));
+                set_banner(st, msg);
                 break;
             }
-            case 6: { // Physics & Tire Model: M3 Pacejka -> M3 Brush -> M2 Handling -> M1 Shadow
+            case 6: { // Transmission (SEQ / AUTO)
+                toggle_transmission_mode(st, ctrl_dirty);
+                st.hw_cfg.sequential_mode =
+                    (st.ctrl_cfg.transmission_mode == gta6sim::sim::TransmissionMode::Sequential);
+                break;
+            }
+            case 7: { // Physics & Tire Model: M3 Pacejka -> M3 Brush -> M2 Handling -> M1 Shadow
                 struct PhysChoice {
                     gta6sim::adapter::PhysicsMode mode;
                     bool pacejka;
@@ -855,7 +875,30 @@ void process_pending_hotkeys(PluginState& st) {
         set_banner(st, next ? "Brake axis: DIJOFS_Z (lZ)" : "Brake axis: DIJOFS_RZ (lRz)");
     }
     if ((keys & kKeySaveHwConfig) != 0U) {
-        if (save_g920_hardware_toml(st.hw_cfg_path, st.hw_cfg)) {
+        st.hw_cfg.ffb_center_gamma = st.live_setup.ffb_center_gamma;
+        st.hw_cfg.rpm_leds_enabled = st.live_setup.rpm_leds_enabled;
+        st.hw_cfg.use_mph = st.live_setup.use_mph;
+        st.hw_cfg.sequential_mode =
+            (st.ctrl_cfg.transmission_mode == gta6sim::sim::TransmissionMode::Sequential);
+        const bool hw_ok = save_g920_hardware_toml(st.hw_cfg_path, st.hw_cfg);
+        std::string setup_err;
+        bool car_ok = false;
+        if (!st.active_profile.empty()) {
+            car_ok = gta6sim::config::save_car_setup_overrides(
+                st.cfg_root, st.active_profile, st.live_setup, setup_err);
+        }
+        if (hw_ok && car_ok) {
+            const auto* cat_car =
+                gta6sim::config::find_spawn_car_by_hash(st.active_model_hash64);
+            const char* cname =
+                (cat_car != nullptr && cat_car->display_name != nullptr)
+                    ? cat_car->display_name
+                    : st.active_profile.c_str();
+            char msg[96]{};
+            std::snprintf(msg, sizeof(msg), "Saved wheel config + setup for %s", cname);
+            set_banner(st, msg);
+            st.adapter.log(gta6sim::adapter::LogLevel::Info, msg);
+        } else if (hw_ok) {
             set_banner(st, "Saved configs/hardware/g920_default.toml");
             st.adapter.log(gta6sim::adapter::LogLevel::Info,
                            "Saved updated G920 calibration to g920_default.toml.");
@@ -990,12 +1033,16 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
             st->active_model_hash64 = mh64;
             st->active_vehicle_class = vc;
             st->handling_applied_veh_id = 0U;
-            // Reset per-car setup deltas on vehicle switch while keeping global prefs intact.
-            st->live_setup.brake_bias_delta = 0.0f;
-            st->live_setup.lsd_power_lock_delta = 0.0f;
-            st->live_setup.rear_grip_balance_delta = 0.0f;
+            // Reset per-car setup overrides and auto-load saved setup for this car if present.
+            gta6sim::config::reset_per_car_setup(st->live_setup);
             st->setup_dirty = true;
             const std::string desired_profile = resolve_car_profile_name(st->cfg_root, mh64, vc);
+            std::string setup_err;
+            const bool loaded_saved_setup = gta6sim::config::load_car_setup_overrides(
+                st->cfg_root, desired_profile, st->live_setup, setup_err);
+            if (!setup_err.empty()) {
+                st->adapter.log(gta6sim::adapter::LogLevel::Warn, setup_err.c_str());
+            }
             if (desired_profile != st->active_profile) {
                 std::string err;
                 if (st->hot_reload.init(st->cfg_root, desired_profile, err)) {
@@ -1003,17 +1050,21 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
                     st->effective_car_cfg =
                         gta6sim::config::apply_live_setup(st->hot_reload.active(), st->live_setup);
                     st->controller->reset(live_snap.speed_mps, 1);
-                    char log_buf[160]{};
+                    char log_buf[192]{};
                     std::snprintf(log_buf,
                                   sizeof(log_buf),
-                                  "Switched car profile to '%s' (model=0x%016llX, class=%u).",
+                                  "Switched car profile to '%s' (model=0x%016llX, class=%u, saved_setup=%d).",
                                   desired_profile.c_str(),
                                   static_cast<unsigned long long>(mh64),
-                                  vc);
+                                  vc,
+                                  loaded_saved_setup ? 1 : 0);
                     st->adapter.log(gta6sim::adapter::LogLevel::Info, log_buf);
                 } else if (!err.empty()) {
                     st->adapter.log(gta6sim::adapter::LogLevel::Warn, err.c_str());
                 }
+            } else if (loaded_saved_setup) {
+                st->effective_car_cfg =
+                    gta6sim::config::apply_live_setup(st->hot_reload.active(), st->live_setup);
             }
         }
 
@@ -1548,6 +1599,7 @@ void VISE_CALL on_tick_callback(void* user, double dt_seconds) {
         mm.tc_level = st->live_setup.tc_level;
         mm.lsd_power_lock_pct = st->effective_car_cfg.drivetrain.lsd_power_lock * 100.0f;
         mm.rear_grip_balance_delta = st->live_setup.rear_grip_balance_delta;
+        mm.car_ffb_scale = st->live_setup.ffb_gain_scale;
 
         // Tab 1 — Wheel & FFB
         mm.ffb_master_gain = st->hw_cfg.ffb_master_gain;
@@ -1660,6 +1712,16 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         }
     }
 
+    state->live_setup.ffb_center_gamma = state->hw_cfg.ffb_center_gamma;
+    state->live_setup.rpm_leds_enabled = state->hw_cfg.rpm_leds_enabled;
+    state->live_setup.use_mph = state->hw_cfg.use_mph;
+    {
+        std::string setup_err;
+        (void)gta6sim::config::load_car_setup_overrides(
+            state->cfg_root, state->active_profile, state->live_setup, setup_err);
+    }
+    gta6sim::config::clamp_live_setup(state->live_setup);
+
     state->effective_car_cfg =
         gta6sim::config::apply_live_setup(state->hot_reload.active(), state->live_setup);
     state->setup_dirty = false;
@@ -1674,13 +1736,14 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     (void)state->tire_audio.initialize();
 
     state->ctrl_cfg.physics_mode = state->adapter.max_supported_mode();
-    state->ctrl_cfg.transmission_mode = gta6sim::sim::TransmissionMode::Sequential;
+    state->ctrl_cfg.transmission_mode = state->hw_cfg.sequential_mode
+                                            ? gta6sim::sim::TransmissionMode::Sequential
+                                            : gta6sim::sim::TransmissionMode::Automatic;
     state->ctrl_cfg.hud.show_dev_strip = false;
-    state->ctrl_cfg.hud.use_mph = true;
-    state->live_setup.use_mph = true;
+    state->ctrl_cfg.hud.use_mph = state->live_setup.use_mph;
     // Live-SAT single-clock 250 Hz FFB runs natively on DInput8G920Backend's wheel thread.
     state->ctrl_cfg.ffb_enabled = false;
-    state->adapter.set_sequential_mode(true);
+    state->adapter.set_sequential_mode(state->hw_cfg.sequential_mode);
     // Logitech G920 / G923 Xbox wheel DirectInput button bits: RB (Right Paddle) = bit 4, LB (Left Paddle) = bit 5.
     state->ctrl_cfg.shift_up_button_mask = (1U << 4);
     state->ctrl_cfg.shift_down_button_mask = (1U << 5);

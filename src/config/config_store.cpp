@@ -1,6 +1,8 @@
 #include "config/config_store.hpp"
 
 #include <cmath>
+#include <fstream>
+#include <iomanip>
 #include <limits>
 #include <sstream>
 #include <system_error>
@@ -599,6 +601,7 @@ bool validate_g920_hardware_config(const G920HardwareConfig& cfg,
     check_positive(cfg.ffb_lpf_cutoff_hz, "ffb.lpf_cutoff_hz", errors);
     check_positive(cfg.ffb_slew_rate_per_s, "ffb.slew_rate_per_s", errors);
     check_non_negative(cfg.ffb_soft_lock_stiffness, "ffb.soft_lock_stiffness", errors);
+    check_range(cfg.ffb_center_gamma, kFfbCenterGammaMin, kFfbCenterGammaMax, "ffb.center_gamma", errors);
     check_range(cfg.tire_audio_volume, 0.0f, 1.0f, "audio.tire_scrub_volume", errors);
 
     if (cfg.brake_rubber_curve.count < 2 ||
@@ -647,8 +650,12 @@ bool load_g920_hardware_config(const fs::path& path,
         !read_float_opt(doc, "ffb.lpf_cutoff_hz", cfg.ffb_lpf_cutoff_hz, err) ||
         !read_float_opt(doc, "ffb.slew_rate_per_s", cfg.ffb_slew_rate_per_s, err) ||
         !read_float_opt(doc, "ffb.soft_lock_stiffness", cfg.ffb_soft_lock_stiffness, err) ||
+        !read_float_opt(doc, "ffb.center_gamma", cfg.ffb_center_gamma, err) ||
         !read_float_opt(doc, "audio.tire_scrub_volume", cfg.tire_audio_volume, err) ||
         !read_bool_opt(doc, "ffb.invert", cfg.invert_ffb, err) ||
+        !read_bool_opt(doc, "wheel.rpm_leds_enabled", cfg.rpm_leds_enabled, err) ||
+        !read_bool_opt(doc, "hud.use_mph", cfg.use_mph, err) ||
+        !read_bool_opt(doc, "drivetrain.sequential_mode", cfg.sequential_mode, err) ||
         !read_bool_opt(doc, "ffb.enable_wheelcheck_lut", cfg.enable_wheelcheck_lut, err) ||
         !read_str_opt(doc, "ffb.wheelcheck_lut_path", cfg.wheelcheck_lut_path, err)) {
         return false;
@@ -666,6 +673,119 @@ bool load_g920_hardware_config(const fs::path& path,
     }
 
     out = cfg;
+    return true;
+}
+
+bool load_car_setup_overrides(const fs::path& config_root,
+                              const std::string& profile_name,
+                              LiveSetupOverrides& io_ov,
+                              std::string& err) {
+    err.clear();
+    if (profile_name.empty()) {
+        return false;
+    }
+    std::error_code ec;
+    const fs::path path = config_root / "setups" / (profile_name + ".toml");
+    if (!fs::is_regular_file(path, ec) || ec) {
+        return false;
+    }
+
+    TomlDocument doc;
+    if (!parse_toml_file(path, doc, err)) {
+        return false;
+    }
+
+    LiveSetupOverrides candidate = io_ov;
+    reset_per_car_setup(candidate);
+
+    if (!read_float_opt(doc, "setup.brake_bias_delta", candidate.brake_bias_delta, err) ||
+        !read_float_opt(doc, "setup.lsd_power_lock_delta", candidate.lsd_power_lock_delta, err) ||
+        !read_float_opt(doc, "setup.rear_grip_balance_delta", candidate.rear_grip_balance_delta, err) ||
+        !read_float_opt(doc, "setup.ffb_gain_scale", candidate.ffb_gain_scale, err)) {
+        return false;
+    }
+
+    if (const auto* e = doc.find("setup.abs_mode"); e != nullptr) {
+        std::int64_t v = -1;
+        if (!doc.get_int("setup.abs_mode", v)) {
+            err = "setup.abs_mode: expected integer (-1, 0, or 1)";
+            return false;
+        }
+        candidate.abs_mode = static_cast<std::int8_t>(std::clamp<std::int64_t>(v, -1, 1));
+    }
+    if (const auto* e = doc.find("setup.tc_level"); e != nullptr) {
+        std::int64_t v = 0;
+        if (!doc.get_int("setup.tc_level", v)) {
+            err = "setup.tc_level: expected integer (0..5)";
+            return false;
+        }
+        candidate.tc_level = static_cast<std::int8_t>(std::clamp<std::int64_t>(v, 0, 5));
+    }
+
+    clamp_live_setup(candidate);
+    io_ov = candidate;
+    return true;
+}
+
+bool save_car_setup_overrides(const fs::path& config_root,
+                              const std::string& profile_name,
+                              const LiveSetupOverrides& ov,
+                              std::string& err) {
+    err.clear();
+    if (profile_name.empty()) {
+        err = "empty car profile name";
+        return false;
+    }
+
+    LiveSetupOverrides clean = ov;
+    clamp_live_setup(clean);
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(4);
+    oss << "# Per-car live setup saved from APEX VI (F10 -> Car Setup).\n\n";
+    oss << "[setup]\n";
+    oss << "brake_bias_delta = " << clean.brake_bias_delta << "\n";
+    oss << "abs_mode = " << static_cast<int>(clean.abs_mode) << "\n";
+    oss << "tc_level = " << static_cast<int>(clean.tc_level) << "\n";
+    oss << "lsd_power_lock_delta = " << clean.lsd_power_lock_delta << "\n";
+    oss << "rear_grip_balance_delta = " << clean.rear_grip_balance_delta << "\n";
+    oss << "ffb_gain_scale = " << clean.ffb_gain_scale << "\n";
+
+    std::error_code ec;
+    const fs::path dir = config_root / "setups";
+    fs::create_directories(dir, ec);
+    if (ec) {
+        err = "failed to create setups directory: " + dir.string();
+        return false;
+    }
+    const fs::path dst = dir / (profile_name + ".toml");
+    const fs::path tmp = dst.string() + ".tmp";
+    {
+        std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
+        if (!ofs.is_open()) {
+            err = "failed to open temp setup file: " + tmp.string();
+            return false;
+        }
+        const std::string content = oss.str();
+        ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
+        if (!ofs.good()) {
+            err = "failed to write temp setup file: " + tmp.string();
+            return false;
+        }
+    }
+
+    ec.clear();
+    fs::rename(tmp, dst, ec);
+    if (ec) {
+        ec.clear();
+        fs::copy_file(tmp, dst, fs::copy_options::overwrite_existing, ec);
+        std::error_code rm_ec;
+        fs::remove(tmp, rm_ec);
+        if (ec) {
+            err = "failed to replace setup file: " + dst.string();
+            return false;
+        }
+    }
     return true;
 }
 

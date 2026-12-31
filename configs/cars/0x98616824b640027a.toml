@@ -19,8 +19,8 @@ aero_cl_a_rear = 1.24
 
 [tires]
 model = "pacejka"
-radius_front_m = 0.355
-radius_rear_m = 0.370
+radius_front_m = 0.340
+radius_rear_m = 0.345
 mu_peak = 1.42
 mu_slide = 1.14
 cornering_stiffness_front_n_rad = 122000.0

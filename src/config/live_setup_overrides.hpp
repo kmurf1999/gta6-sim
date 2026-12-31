@@ -28,6 +28,7 @@ struct LiveSetupOverrides {
     std::int8_t tc_level = 0;             // 0 = OFF, 1..5 = progressive TC rear wheelspin slip caps
     float lsd_power_lock_delta = 0.0f;    // [-0.40, +0.40], added to car.drivetrain.lsd_power_lock, clamped [0.0, 1.0]
     float rear_grip_balance_delta = 0.0f; // [-0.12, +0.12], shifts rear/front balance for live ARB/oversteer feel
+    float ffb_gain_scale = 1.00f;         // [0.40, 1.60], per-car FFB gain trim multiplier
     float ffb_center_gamma = 1.00f;       // [0.60, 1.25], 1.00 = linear; <1.0 boosts low center torque
     bool rpm_leds_enabled = true;         // Official Logitech DirectInput Escape RPM LEDs (G HUB safe)
     bool use_mph = true;
@@ -50,8 +51,21 @@ inline constexpr float kRearGripBalanceDeltaMax = 0.12f;
 inline constexpr float kFfbCenterGammaMin = 0.60f;
 inline constexpr float kFfbCenterGammaMax = 1.25f;
 
+inline constexpr float kFfbGainScaleMin = 0.40f;
+inline constexpr float kFfbGainScaleMax = 1.60f;
+
 inline constexpr std::int8_t kTcLevelMin = 0;
 inline constexpr std::int8_t kTcLevelMax = 5;
+
+/// Resets per-car setup fields to neutral defaults while preserving global preferences.
+inline void reset_per_car_setup(LiveSetupOverrides& ov) noexcept {
+    ov.brake_bias_delta = 0.0f;
+    ov.abs_mode = -1;
+    ov.tc_level = 0;
+    ov.lsd_power_lock_delta = 0.0f;
+    ov.rear_grip_balance_delta = 0.0f;
+    ov.ffb_gain_scale = 1.00f;
+}
 
 /// Sanitizes and clamps all fields of a LiveSetupOverrides struct in-place.
 inline void clamp_live_setup(LiveSetupOverrides& ov) noexcept {
@@ -67,6 +81,8 @@ inline void clamp_live_setup(LiveSetupOverrides& ov) noexcept {
         ov.lsd_power_lock_delta, kLsdPowerLockDeltaMin, kLsdPowerLockDeltaMax, 0.0f);
     ov.rear_grip_balance_delta = detail::sanitize_clamp(
         ov.rear_grip_balance_delta, kRearGripBalanceDeltaMin, kRearGripBalanceDeltaMax, 0.0f);
+    ov.ffb_gain_scale = detail::sanitize_clamp(
+        ov.ffb_gain_scale, kFfbGainScaleMin, kFfbGainScaleMax, 1.00f);
     ov.ffb_center_gamma = detail::sanitize_clamp(
         ov.ffb_center_gamma, kFfbCenterGammaMin, kFfbCenterGammaMax, 0.85f);
 }
@@ -136,6 +152,13 @@ inline void clamp_live_setup(LiveSetupOverrides& ov) noexcept {
             out.suspension.arb_rear_nm_rad = std::max(
                 500.0f, out.suspension.arb_rear_nm_rad * (1.0f - 1.5f * bal));
         }
+    }
+
+    // 5. Per-car FFB gain trim multiplier.
+    const float ffb_scale = detail::sanitize_clamp(
+        ov.ffb_gain_scale, kFfbGainScaleMin, kFfbGainScaleMax, 1.00f);
+    if (std::isfinite(out.ffb.gain)) {
+        out.ffb.gain = std::clamp(out.ffb.gain * ffb_scale, 0.15f, 2.50f);
     }
 
     return out;

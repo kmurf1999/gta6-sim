@@ -329,6 +329,8 @@ struct MenuRowItem {
     const char* label = "";
     char value[48]{};
     float bar_ratio = -1.0f; // >= 0 renders a sleek 2px micro-bar inside the value pill
+    const char* desc1 = "";
+    const char* desc2 = "";
 };
 
 void build_mod_menu_rows(const ModMenuState& st,
@@ -345,6 +347,8 @@ void build_mod_menu_rows(const ModMenuState& st,
         rows[0].label = "Brake Bias (Front %)";
         std::snprintf(rows[0].value, sizeof(rows[0].value), "%.1f%%", static_cast<double>(bb));
         rows[0].bar_ratio = math::clamp((bb - 40.0f) / 35.0f, 0.0f, 1.0f);
+        rows[0].desc1 = "Shifts brake balance Front vs. Rear (saved per car with [S]).";
+        rows[0].desc2 = "Higher = more stable under braking; Lower = sharper turn-in & trail-braking.";
 
         // 1: ABS
         rows[1].label = "ABS";
@@ -355,6 +359,8 @@ void build_mod_menu_rows(const ModMenuState& st,
         } else {
             std::snprintf(rows[1].value, sizeof(rows[1].value), "Car Default");
         }
+        rows[1].desc1 = "Anti-lock braking modulation per wheel (saved per car with [S]).";
+        rows[1].desc2 = "Car Default uses real car spec; ON prevents lockups; OFF gives raw threshold braking.";
 
         // 2: Traction Control
         rows[2].label = "Traction Control";
@@ -365,12 +371,16 @@ void build_mod_menu_rows(const ModMenuState& st,
             std::snprintf(rows[2].value, sizeof(rows[2].value), "TC %d", tc);
         }
         rows[2].bar_ratio = static_cast<float>(tc) / 5.0f;
+        rows[2].desc1 = "Limits rear wheelspin on corner exit from OFF to TC 5 (saved per car).";
+        rows[2].desc2 = "Higher TC catches power oversteer earlier; also adjustable live on red wheel dial.";
 
         // 3: Diff Power Lock
         const float lsd = math::clamp(sanitize(st.lsd_power_lock_pct), 0.0f, 100.0f);
         rows[3].label = "Diff Power Lock";
         std::snprintf(rows[3].value, sizeof(rows[3].value), "%.0f%%", static_cast<double>(lsd));
         rows[3].bar_ratio = lsd * 0.01f;
+        rows[3].desc1 = "Salisbury limited-slip differential locking under throttle (saved per car).";
+        rows[3].desc2 = "Higher = stronger twin-wheel exit drive & drift lock; Lower = freer rotation.";
 
         // 4: Handling Balance
         const float bal = math::clamp(sanitize(st.rear_grip_balance_delta), -0.25f, 0.25f);
@@ -384,24 +394,41 @@ void build_mod_menu_rows(const ModMenuState& st,
             const int pct = static_cast<int>(std::lround(bal * 100.0f));
             std::snprintf(rows[4].value, sizeof(rows[4].value), "+%d%% Understeer", pct);
         }
+        rows[4].desc1 = "Live front/rear anti-roll bar & tire grip balance shift (saved per car).";
+        rows[4].desc2 = "Oversteer loosens the rear for rotation; Understeer plants the rear for stability.";
 
-        // 5: Transmission
-        rows[5].label = "Transmission";
+        // 5: Car FFB Scale (Per-Car Gain Trim)
+        const float ffb_sc = math::clamp(sanitize(st.car_ffb_scale), 0.40f, 1.60f);
+        rows[5].label = "Car FFB Scale";
+        std::snprintf(rows[5].value,
+                      sizeof(rows[5].value),
+                      "%.0f%%",
+                      static_cast<double>(ffb_sc * 100.0f));
+        rows[5].bar_ratio = math::clamp((ffb_sc - 0.40f) / 1.20f, 0.0f, 1.0f);
+        rows[5].desc1 = "Per-car Force Feedback strength multiplier (40%-160%, saved per car).";
+        rows[5].desc2 = "Trim heavy high-downforce cars (like GT3 RS) without changing global wheel gain.";
+
+        // 6: Transmission
+        rows[6].label = "Transmission";
         std::snprintf(
-            rows[5].value, sizeof(rows[5].value), "%s", st.sequential_mode ? "SEQ" : "AUTO");
+            rows[6].value, sizeof(rows[6].value), "%s", st.sequential_mode ? "SEQ" : "AUTO");
+        rows[6].desc1 = "Switch between paddle Sequential (SEQ) and smart Automatic (AUTO) DCT gearbox.";
+        rows[6].desc2 = "In AUTO, paddles still select R / N / 1 at a stop and override gears anytime.";
 
-        // 6: Physics & Tire Model
-        rows[6].label = "Physics & Tire Model";
+        // 7: Physics & Tire Model
+        rows[7].label = "Physics & Tire Model";
         if (st.physics_mode == 2U) {
-            std::snprintf(rows[6].value,
-                          sizeof(rows[6].value),
+            std::snprintf(rows[7].value,
+                          sizeof(rows[7].value),
                           "%s",
                           st.use_pacejka ? "M3 Pacejka" : "M3 Brush");
         } else if (st.physics_mode == 1U) {
-            std::snprintf(rows[6].value, sizeof(rows[6].value), "M2 Handling");
+            std::snprintf(rows[7].value, sizeof(rows[7].value), "M2 Handling");
         } else {
-            std::snprintf(rows[6].value, sizeof(rows[6].value), "M1 Shadow");
+            std::snprintf(rows[7].value, sizeof(rows[7].value), "M1 Shadow");
         }
+        rows[7].desc1 = "M3 Pacejka (recommended) replaces native tire forces live at physics substep rate.";
+        rows[7].desc2 = "M3 Brush uses analytic brush tires; M2 adds aero only; M1 runs shadow telemetry.";
         return;
     }
 
@@ -414,6 +441,8 @@ void build_mod_menu_rows(const ModMenuState& st,
         std::snprintf(
             rows[0].value, sizeof(rows[0].value), "%.0f%%", static_cast<double>(gain * 100.0f));
         rows[0].bar_ratio = math::clamp(gain / 1.5f, 0.0f, 1.0f);
+        rows[0].desc1 = "Global Force Feedback gain across all cars. Press [A] after a few turns for Auto-FFB.";
+        rows[0].desc2 = "Watch FFB OUT below - lower slightly if it flashes CLIP in fast corners.";
 
         // 1: FFB Damping
         const float damp = math::clamp(sanitize(st.ffb_damping), 0.0f, 1.0f);
@@ -421,12 +450,16 @@ void build_mod_menu_rows(const ModMenuState& st,
         std::snprintf(
             rows[1].value, sizeof(rows[1].value), "%.0f%%", static_cast<double>(damp * 100.0f));
         rows[1].bar_ratio = damp;
+        rows[1].desc1 = "Velocity-based steering resistance to calm high-speed straight-line oscillation.";
+        rows[1].desc2 = "Too low can feel twitchy on Logitech gears; too high slows quick counter-steering.";
 
         // 2: FFB Smoothing (LPF)
         const float lpf = math::clamp(sanitize(st.ffb_lpf_cutoff_hz), 5.0f, 80.0f);
         rows[2].label = "FFB Smoothing (LPF)";
         std::snprintf(rows[2].value, sizeof(rows[2].value), "%.0f Hz", static_cast<double>(lpf));
         rows[2].bar_ratio = math::clamp((lpf - 5.0f) / 75.0f, 0.0f, 1.0f);
+        rows[2].desc1 = "2nd-order low-pass filter cutoff (Hz) smoothing road & physics micro-chatter.";
+        rows[2].desc2 = "Lower Hz = silkier wheel feel; Higher Hz = sharper curb & surface detail.";
 
         // 3: FFB Min Force
         const float minf = math::clamp(sanitize(st.ffb_min_force), 0.0f, 0.30f);
@@ -434,6 +467,8 @@ void build_mod_menu_rows(const ModMenuState& st,
         std::snprintf(
             rows[3].value, sizeof(rows[3].value), "%.0f%%", static_cast<double>(minf * 100.0f));
         rows[3].bar_ratio = math::clamp(minf / 0.25f, 0.0f, 1.0f);
+        rows[3].desc1 = "Boosts tiny torques near center to cancel gear/belt wheel deadzones.";
+        rows[3].desc2 = "Keep at 0%-4% on G923 to prevent center buzz; raise slightly if center feels hollow.";
 
         // 4: G923 Center Feel (Linearity)
         const float cg = math::clamp(sanitize(st.center_gamma), 0.50f, 1.50f);
@@ -445,6 +480,8 @@ void build_mod_menu_rows(const ModMenuState& st,
                       static_cast<double>(cg),
                       cg_tag);
         rows[4].bar_ratio = math::clamp((cg - 0.50f) / 1.00f, 0.0f, 1.0f);
+        rows[4].desc1 = "Nonlinear torque curve near center (1.00 = pure linear, <1.00 = tighter center).";
+        rows[4].desc2 = "Lowering toward 0.85 adds crisp turn-in weight without clipping peak cornering.";
 
         // 5: Max Wheel Angle
         const float lock_deg = sanitize(st.wheel_lock_deg);
@@ -459,6 +496,8 @@ void build_mod_menu_rows(const ModMenuState& st,
                           static_cast<double>(clamped_lock));
             rows[5].bar_ratio = math::clamp((clamped_lock - 360.0f) / 540.0f, 0.0f, 1.0f);
         }
+        rows[5].desc1 = "Lock-to-lock steering range (AUTO uses each car's real steering rack, e.g. 540 deg).";
+        rows[5].desc2 = "Keep G HUB / wheel driver at 900 deg; virtual soft-lock walls enforce this limit.";
 
         // 6: Soft-Lock Stiffness
         const float sl = math::clamp(sanitize(st.ffb_soft_lock), 0.0f, 1.0f);
@@ -466,16 +505,22 @@ void build_mod_menu_rows(const ModMenuState& st,
         std::snprintf(
             rows[6].value, sizeof(rows[6].value), "%.0f%%", static_cast<double>(sl * 100.0f));
         rows[6].bar_ratio = sl;
+        rows[6].desc1 = "Firmness of the virtual end-stop wall when turning past Max Wheel Angle.";
+        rows[6].desc2 = "Higher = sharper hard bump stop; 0% disables the virtual steering lock wall.";
 
         // 7: Wheel RPM Shift LEDs
         rows[7].label = "Wheel RPM Shift LEDs";
         std::snprintf(
             rows[7].value, sizeof(rows[7].value), "%s", st.rpm_leds_enabled ? "ON" : "OFF");
+        rows[7].desc1 = "Drives native Logitech shift LEDs via DirectInput Escape (G HUB compatible).";
+        rows[7].desc2 = "Sweeps from 45% to 96% redline synced 1:1 with live Mode 3 engine RPM.";
 
         // 8: FFB Polarity
         rows[8].label = "FFB Polarity";
         std::snprintf(
             rows[8].value, sizeof(rows[8].value), "%s", st.invert_ffb ? "INVERTED" : "NORMAL");
+        rows[8].desc1 = "Flips steering torque direction if wheel pulls into turns instead of self-centering.";
+        rows[8].desc2 = "Press [T] for a brief right-turn test pulse to confirm your wheel's polarity.";
         return;
     }
 
@@ -488,12 +533,16 @@ void build_mod_menu_rows(const ModMenuState& st,
     std::snprintf(
         rows[0].value, sizeof(rows[0].value), "%.0f%%", static_cast<double>(bmax * 100.0f));
     rows[0].bar_ratio = bmax;
+    rows[0].desc1 = "Pedal travel % that registers as 100% brake pressure (watch red BRAKE bar below).";
+    rows[0].desc2 = "Lower to 70%-85% for Logitech G920/G923 stiff rubber brake stop comfort.";
 
     // 1: Brake Force Curve
     const float bgamma = math::clamp(sanitize(st.brake_force_factor), 0.50f, 4.00f);
     rows[1].label = "Brake Force Curve";
     std::snprintf(rows[1].value, sizeof(rows[1].value), "%.2f", static_cast<double>(bgamma));
     rows[1].bar_ratio = math::clamp((bgamma - 0.50f) / 3.50f, 0.0f, 1.0f);
+    rows[1].desc1 = "Progressive brake pedal gamma (1.00 = linear, 1.80 = iRacing rubber-stop curve).";
+    rows[1].desc2 = "Higher values give finer trail-braking modulation in the first half of pedal travel.";
 
     // 2: Brake Deadzone
     const float bdz = math::clamp(sanitize(st.brake_deadzone), 0.0f, 0.25f);
@@ -501,6 +550,8 @@ void build_mod_menu_rows(const ModMenuState& st,
     std::snprintf(
         rows[2].value, sizeof(rows[2].value), "%.1f%%", static_cast<double>(bdz * 100.0f));
     rows[2].bar_ratio = math::clamp(bdz / 0.15f, 0.0f, 1.0f);
+    rows[2].desc1 = "Ignores tiny brake pedal input at rest so resting your foot won't drag brakes.";
+    rows[2].desc2 = "Keep around 1%-2% unless your pedal potentiometer jitters when released.";
 
     // 3: Throttle Max Cutoff
     const float tmax = math::clamp(sanitize(st.throttle_max_cutoff), 0.50f, 1.0f);
@@ -508,6 +559,8 @@ void build_mod_menu_rows(const ModMenuState& st,
     std::snprintf(
         rows[3].value, sizeof(rows[3].value), "%.0f%%", static_cast<double>(tmax * 100.0f));
     rows[3].bar_ratio = tmax;
+    rows[3].desc1 = "Accelerator travel % that hits 100% full throttle.";
+    rows[3].desc2 = "98% guarantees clean full-throttle output even if your sensor wears slightly.";
 
     // 4: Clutch Max Cutoff
     const float cmax = math::clamp(sanitize(st.clutch_max_cutoff), 0.50f, 1.0f);
@@ -515,6 +568,8 @@ void build_mod_menu_rows(const ModMenuState& st,
     std::snprintf(
         rows[4].value, sizeof(rows[4].value), "%.0f%%", static_cast<double>(cmax * 100.0f));
     rows[4].bar_ratio = cmax;
+    rows[4].desc1 = "Clutch pedal travel % that fully disengages the clutch.";
+    rows[4].desc2 = "Lower slightly if your clutch doesn't quite reach 100% on the blue bar below.";
 
     // 5: Tire Scrub Audio
     const float taud = math::clamp(sanitize(st.tire_audio_volume), 0.0f, 1.5f);
@@ -522,10 +577,14 @@ void build_mod_menu_rows(const ModMenuState& st,
     std::snprintf(
         rows[5].value, sizeof(rows[5].value), "%.0f%%", static_cast<double>(taud * 100.0f));
     rows[5].bar_ratio = math::clamp(taud, 0.0f, 1.0f);
+    rows[5].desc1 = "Volume of in-cockpit tire understeer scrub, oversteer howl, gravel, wet & kerb DSP.";
+    rows[5].desc2 = "Pairs with GTA VI's native synced engine sound (0% mutes custom tire/surface DSP).";
 
     // 6: Speed Units
     rows[6].label = "Speed Units";
     std::snprintf(rows[6].value, sizeof(rows[6].value), "%s", st.use_mph ? "MPH" : "KM/H");
+    rows[6].desc1 = "Switches the bottom-right telemetry HUD speedometer between MPH and KM/H.";
+    rows[6].desc2 = "Press [S] to save your preferred speed unit alongside wheel & per-car setups.";
 }
 
 } // namespace
@@ -947,6 +1006,7 @@ void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) no
     constexpr float kSpawnRowH = 28.0f;
     constexpr float kSpawnRowPitch = 30.0f;
     const float live_h = show_live_wheel ? 66.0f : (show_live_pedals ? 86.0f : 0.0f);
+    constexpr float kDescBoxH = 44.0f;
     const float status_h = has_status ? 32.0f : 0.0f;
     constexpr float kFooterH = 34.0f;
 
@@ -958,6 +1018,7 @@ void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) no
             : (static_cast<float>(row_count) * kRowPitch + (live_h > 0.0f ? (live_h + 10.0f) : 0.0f));
 
     const float ph = 14.0f + kHeaderH + 10.0f + kTabBarH + 12.0f + body_h +
+                     (kDescBoxH + 10.0f) +
                      (status_h > 0.0f ? (status_h + 6.0f) : 0.0f) + kFooterH;
 
     // Frosted dark glass shell
@@ -1375,6 +1436,44 @@ void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) no
             y += live_h;
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Contextual Hovered Setting Explanation Box
+    // -------------------------------------------------------------------------
+    const char* desc1 = "";
+    const char* desc2 = "";
+    if (is_spawner_tab) {
+        desc1 = "Select any class with [Left/Right] and press [Enter] or [1-9] to spawn.";
+        desc2 = "Loads each car's dedicated Pacejka tire, aero, gearbox & saved per-car setup.";
+    } else if (sel_row >= 0 && sel_row < row_count) {
+        desc1 = rows[sel_row].desc1;
+        desc2 = rows[sel_row].desc2;
+    }
+    y += 8.0f;
+    ui_rect(draw, x, y, inner_w, kDescBoxH, kColCardInset, 6.0f);
+    ui_rect_outline(draw, x, y, inner_w, kDescBoxH, kColDivider, 6.0f, 1.0f);
+    ui_rect(draw, x, y + 6.0f, 3.0f, kDescBoxH - 12.0f, kColCyan, 1.5f);
+    if (desc1 != nullptr && desc1[0] != '\0') {
+        ui_text(draw,
+                x + 12.0f,
+                y + 7.5f,
+                desc1,
+                11.6f,
+                VISE_TEXT_WEIGHT_SEMIBOLD,
+                kColTextPrimary,
+                VISE_TEXT_ALIGN_LEFT);
+    }
+    if (desc2 != nullptr && desc2[0] != '\0') {
+        ui_text(draw,
+                x + 12.0f,
+                y + 24.0f,
+                desc2,
+                11.1f,
+                VISE_TEXT_WEIGHT_REGULAR,
+                kColTextSecondary,
+                VISE_TEXT_ALIGN_LEFT);
+    }
+    y += kDescBoxH + 2.0f;
 
     // -------------------------------------------------------------------------
     // Optional Confirmation / Status Banner
