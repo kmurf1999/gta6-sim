@@ -31,7 +31,6 @@ struct LiveSetupOverrides {
     float ffb_center_gamma = 1.00f;       // [0.60, 1.25], 1.00 = linear; <1.0 boosts low center torque
     bool rpm_leds_enabled = true;         // Official Logitech DirectInput Escape RPM LEDs (G HUB safe)
     bool use_mph = true;
-    bool auto_car_fpv = true;             // Auto switch to cockpit first-person in cars only
 };
 
 static_assert(std::is_trivially_copyable_v<LiveSetupOverrides>,

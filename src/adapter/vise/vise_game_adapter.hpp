@@ -119,7 +119,6 @@ public:
 
     void update_driving_hud(const DrivingHudState& state) noexcept;
     void update_mod_menu_overlay(const ModMenuState& state) noexcept;
-    void update_car_spawner_overlay(const CarSpawnerMenuState& state) noexcept;
     void update_toast_banner(const char* text) noexcept;
     void push_input_trace(float throttle, float brake, float clutch, float steer_norm) noexcept;
     void clear_input_trace() noexcept;
@@ -153,8 +152,6 @@ public:
     bool request_sniper_parachute_jet() noexcept;
     bool request_airport_jet() noexcept;
     [[nodiscard]] bool is_model_in_cdimage(std::uint64_t model_hash64) const noexcept;
-    void set_auto_car_fpv(bool enabled) noexcept { auto_car_fpv_ = enabled; }
-    bool toggle_camera_view_mode(bool& out_now_fpv) noexcept;
     void set_wheel_aux_controls(bool horn,
                                 bool lights,
                                 bool radio,
@@ -278,11 +275,6 @@ private:
     std::uint64_t last_model_hash64_ = 0;
     std::uint32_t last_vehicle_class_ = 0;
     bool cached_vehicle_excluded_ = false;
-    bool auto_car_fpv_ = true;
-    bool manual_cam_override_ = false;
-    bool manual_cam_fpv_ = false;
-    std::uint32_t excluded_cam_guard_ticks_ = 0U;
-    std::uint32_t on_foot_cam_guard_ticks_ = 0U;
     bool has_prev_kinematics_ = false;
     math::Vec3 prev_vel_world_{};
     math::Vec3 prev_v_local_{};
@@ -343,7 +335,6 @@ private:
     math::Seqlock<HudDrawList> hud_seqlock_{};
     math::Seqlock<DrivingHudState> driving_hud_seqlock_{};
     math::Seqlock<ModMenuState> mod_menu_seqlock_{};
-    math::Seqlock<CarSpawnerMenuState> car_spawner_seqlock_{};
     math::Seqlock<ToastBannerState> toast_seqlock_{};
     math::Seqlock<InputChartState> trace_seqlock_{};
     InputChartState trace_local_{};
@@ -351,7 +342,6 @@ private:
     std::atomic<bool> driving_hud_has_data_{false};
     std::atomic<bool> hud_show_driving_{false};
     std::atomic<bool> mod_menu_open_{false};
-    std::atomic<bool> car_spawner_open_{false};
     std::atomic<bool> toast_visible_{false};
     std::uint64_t disarmed_veh_lo_ = 0ULL;
     bool left_blinker_on_ = false;

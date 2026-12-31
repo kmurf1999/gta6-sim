@@ -8,17 +8,26 @@ struct vise_draw_api_v1;
 namespace gta6sim::adapter::vise {
 
 // -----------------------------------------------------------------------------
-// Tabbed Clean iRacing-Style Mod Menu State (F11) — Zero Debug Telemetry!
+// Unified 4-Tab iRacing-Style Mod Menu State (F10) — Zero Debug Telemetry!
 // -----------------------------------------------------------------------------
 struct ModMenuState {
     static constexpr std::uint8_t kTabCarSetup = 0U;
     static constexpr std::uint8_t kTabWheelFfb = 1U;
     static constexpr std::uint8_t kTabPedalsAudio = 2U;
-    static constexpr std::uint8_t kTabCount = 3U;
+    static constexpr std::uint8_t kTabCarSpawner = 3U;
+    static constexpr std::uint8_t kTabCount = 4U;
 
     static constexpr std::int32_t kCarSetupRowCount = 7;
     static constexpr std::int32_t kWheelFfbRowCount = 9;
-    static constexpr std::int32_t kPedalsAudioRowCount = 9;
+    static constexpr std::int32_t kPedalsAudioRowCount = 7;
+
+    static constexpr std::uint8_t kMaxSpawnerCategories = 5U;
+    static constexpr std::uint8_t kMaxSpawnerEntries = 10U;
+
+    struct SpawnerEntry {
+        char name[40]{};
+        char spec[44]{};
+    };
 
     [[nodiscard]] static constexpr std::int32_t row_count_for_tab(std::uint8_t tab) noexcept {
         switch (tab) {
@@ -28,6 +37,8 @@ struct ModMenuState {
             return kWheelFfbRowCount;
         case kTabPedalsAudio:
             return kPedalsAudioRowCount;
+        case kTabCarSpawner:
+            return 0;
         default:
             return kCarSetupRowCount;
         }
@@ -35,7 +46,7 @@ struct ModMenuState {
 
     // Menu navigation & clean header metadata
     bool open = false;
-    std::uint8_t active_tab = kTabCarSetup; // 0=Car Setup, 1=Wheel & FFB, 2=Pedals & Audio
+    std::uint8_t active_tab = kTabCarSetup; // 0=Car Setup, 1=Wheel & FFB, 2=Pedals & Audio, 3=Car Spawner
     std::int32_t selected_row = 0;
 
     char car_name[48]{};
@@ -75,47 +86,28 @@ struct ModMenuState {
     bool rpm_leds_enabled = true;          // Row 7: Wheel RPM Shift LEDs (ON/OFF)
     bool invert_ffb = false;               // Row 8: FFB Polarity (NORMAL/INVERTED)
 
-    // Tab 2 — Pedals & Audio (9 rows)
+    // Tab 2 — Pedals & Audio (7 rows)
     float brake_max_cutoff = 0.72f;        // Row 0: Brake Max Cutoff (%)
     float brake_force_factor = 1.80f;      // Row 1: Brake Force Curve (gamma)
     float brake_deadzone = 0.012f;         // Row 2: Brake Deadzone (%)
     float throttle_max_cutoff = 0.98f;     // Row 3: Throttle Max Cutoff (%)
     float clutch_max_cutoff = 0.95f;       // Row 4: Clutch Max Cutoff (%)
     float tire_audio_volume = 0.55f;       // Row 5: Tire Scrub Audio (%)
-    float engine_audio_volume = 0.45f;     // Row 6: Engine Audio Layer (%)
-    bool use_mph = true;                   // Row 7: Speed Units (MPH / KM/H)
-    bool auto_car_fpv = true;              // Row 8: Auto Cockpit FPV (Cars Only)
+    bool use_mph = true;                   // Row 6: Speed Units (MPH / KM/H)
+
+    // Tab 3 — Car Spawner (categorized vehicle selector)
+    std::uint8_t spawner_active_category = 0U;
+    std::uint8_t spawner_category_count = kMaxSpawnerCategories;
+    char spawner_category_names[kMaxSpawnerCategories][20]{};
+    std::uint8_t spawner_entry_count = 0U;
+    std::int32_t spawner_selected_entry = 0;
+    SpawnerEntry spawner_entries[kMaxSpawnerEntries]{};
 
     char status_banner[80]{};
 };
 
 static_assert(std::is_trivially_copyable_v<ModMenuState>,
               "ModMenuState must be trivially copyable for lock-free Seqlock handoff");
-
-// -----------------------------------------------------------------------------
-// Categorized Car Spawner Menu State (F5)
-// -----------------------------------------------------------------------------
-struct CarSpawnerMenuState {
-    static constexpr std::uint8_t kMaxCategories = 5U;
-    static constexpr std::uint8_t kMaxVisibleEntries = 10U;
-
-    struct Entry {
-        char name[40]{};
-        char spec[44]{};
-    };
-
-    bool open = false;
-    std::uint8_t active_category = 0U; // 0=Super, 1=Sports, 2=Muscle, 3=Classics, 4=Rally/SUV
-    std::uint8_t category_count = kMaxCategories;
-    char category_names[kMaxCategories][20]{};
-    std::uint8_t entry_count = 0U;
-    std::int32_t selected_entry = 0;
-    Entry entries[kMaxVisibleEntries]{};
-    char status_banner[80]{};
-};
-
-static_assert(std::is_trivially_copyable_v<CarSpawnerMenuState>,
-              "CarSpawnerMenuState must be trivially copyable for lock-free Seqlock handoff");
 
 // -----------------------------------------------------------------------------
 // iRacing-Style Scrolling Input Trace Chart State
@@ -182,9 +174,6 @@ static_assert(std::is_trivially_copyable_v<DrivingHudState>,
 void draw_driving_hud(const ::vise_draw_api_v1* draw, const DrivingHudState& state) noexcept;
 
 void draw_mod_menu(const ::vise_draw_api_v1* draw, const ModMenuState& state) noexcept;
-
-void draw_car_spawner_menu(const ::vise_draw_api_v1* draw,
-                           const CarSpawnerMenuState& state) noexcept;
 
 void draw_input_trace_chart(const ::vise_draw_api_v1* draw,
                             const InputChartState& chart,

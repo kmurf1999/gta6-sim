@@ -33,4 +33,3 @@ wheelcheck_lut_path = "configs/hardware/wheelcheck_g920.csv"
 
 [audio]
 tire_scrub_volume = 0.55
-engine_volume = 0.000
