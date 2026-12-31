@@ -1,10 +1,10 @@
-# APEX VI (`gta6-sim`) — It Drives Like iRacing in GTA VI
+# SIM VI (`gta6-sim`) — Real Sim-Racing Physics & 250 Hz Wheel FFB for GTA VI
 
-![APEX VI Hero Banner](docs/marketing/hero_banner.jpg)
+![SIM VI Hero Banner](docs/marketing/hero_banner.jpg)
 
-**Turn Vice City into a real sim rig.** **APEX VI** replaces GTA VI's arcade vehicle handling with true **iRacing-grade Pacejka 6.1 tire & drivetrain physics**, single-clock **250 Hz Force Feedback**, **full Logitech G923 wheel cockpit support** (paddles, radio wheel, live brake bias, TC dial, blinkers, RPM shift LEDs), and **26+ individually tuned real-world cars** — while preserving native collisions, suspension, and damage.
+**Turn Vice City into a real sim rig.** **SIM VI** replaces GTA VI's arcade vehicle handling with true **iRacing-grade Pacejka 6.1 tire & drivetrain physics**, single-clock **250 Hz Force Feedback**, **full Logitech G923 wheel cockpit support** (paddles, radio wheel, live brake bias, TC dial, blinkers, RPM shift LEDs), and **26+ individually tuned real-world cars** — while preserving native collisions, suspension, and damage.
 
-![APEX VI Feature Showcase](docs/marketing/feature_showcase.jpg)
+![SIM VI Feature Showcase](docs/marketing/feature_showcase.jpg)
 
 > **Story Mode / Offline Only.** Contains zero Rockstar Games assets or game binaries. Built for **GTA VI `1.0.2.1`** (`game_scarlett_master.exe`, PE `TimeDateStamp = 1794606036`) on **VISE `v1.2+` / Vodka Continued**.
 >
@@ -12,7 +12,7 @@
 
 ---
 
-## Why Sim Racers Love APEX VI
+## Why Sim Racers Love SIM VI
 
 ### 1. Full Logitech G923 Cockpit Support *(+ Thrustmaster, Fanatec, MOZA & Direct Drive)*
 - **Drive Without Touching Your Keyboard:** Paddle-shift (`SEQ` or `AUTO`), operate the **Radio Wheel** (`B` hold + D-Pad), adjust **Brake Bias (`+/-`)** and **Traction Control (`Red Dial`)** live mid-lap, trigger **blinkers (`LSB/RSB`)**, **headlights**, **horn**, **handbrake (`A`)**, **open door / exit (`X/Y`)**, and **look left/right/behind** in cockpit view.

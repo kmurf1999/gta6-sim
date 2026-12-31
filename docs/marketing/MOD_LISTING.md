@@ -1,8 +1,8 @@
-# APEX VI (`gta6-sim`) — Publication Kit (`gta6-mods.fr/en/` & GitHub Releases)
+# SIM VI (`gta6-sim`) — Publication Kit (`gta6-mods.fr/en/` & GitHub Releases)
 
-![APEX VI Hero Banner](hero_banner.jpg)
+![SIM VI Hero Banner](hero_banner.jpg)
 
-![APEX VI Feature Showcase](feature_showcase.jpg)
+![SIM VI Feature Showcase](feature_showcase.jpg)
 
 ![Logitech G923 / G920 Wheel Button Map](wheel_button_map.jpg)
 
@@ -10,9 +10,9 @@
 
 ## 1. Mod Title
 
-- **Primary Title (Recommended):** `APEX VI — It Drives Like iRacing (Sim Physics, 250Hz FFB & Full G923 Wheel Support)`
-- **Runner-Up (Clean / Search-Friendly):** `APEX VI — Sim-Racing Physics & 250Hz Wheel FFB [G923/G29/DD • 26+ Tuned Cars]`
-- **Runner-Up (Short Punchy):** `APEX VI — iRacing-Style Driving Physics, 250Hz FFB & G923 Cockpit Mod`
+- **Primary Title (Recommended):** `SIM VI — Real Sim-Racing Physics & 250Hz Wheel FFB [G923 / Direct Drive]`
+- **Runner-Up (iRacing Hook):** `SIM VI — Real Sim-Racing Physics for GTA VI (iRacing-Style Handling, 250Hz FFB & G923 Support)`
+- **Runner-Up (Short):** `SIM VI — Sim-Racing Physics, 250Hz FFB & 26+ Tuned Cars`
 
 ---
 
@@ -26,9 +26,9 @@
 ## 3. Ready-to-Paste Mod Page Description
 
 ```markdown
-# APEX VI — It Drives Like iRacing in GTA VI
+# SIM VI — Real Sim-Racing Physics for GTA VI
 
-**Stop fighting arcade steering.** **APEX VI** (`gta6-sim`) completely overhauls GTA VI's driving into a true **sim-racing experience** — built from the ground up for steering wheel drivers who want **iRacing-grade tire physics, crisp 250 Hz Force Feedback, full Logitech G923 cockpit control, and 26+ individually tuned real-world cars** — all while preserving GTA VI's native collisions, suspension, damage, and Story Mode flow.
+**Stop fighting arcade steering.** **SIM VI** (`gta6-sim`) completely overhauls GTA VI's driving into a true **sim-racing experience** — it drives like iRacing, built from the ground up for steering wheel drivers who want **real Pacejka tire physics, crisp 250 Hz Force Feedback, full Logitech G923 cockpit control, and 26+ individually tuned real-world cars** — all while preserving GTA VI's native collisions, suspension, damage, and Story Mode flow.
 
 > **Story Mode / Offline Only.** Zero Rockstar assets or game binaries. Built for **GTA VI `1.0.2.1`** on **VISE `v1.2+` / Vodka Continued**.
 
@@ -48,7 +48,7 @@ Plug in your **Logitech G923** (or G920 / G29 / Thrustmaster / Fanatec / MOZA / 
 
 ## 2. Real Sim-Racing Physics — It Drives Like iRacing
 
-APEX VI doesn't just tweak handling multipliers — it runs a live **closed-loop Pacejka Magic Formula 6.1 tire & drivetrain simulation** directly inside GTA VI's physics substep (~90–150 Hz):
+SIM VI doesn't just tweak handling multipliers — it runs a live **closed-loop Pacejka Magic Formula 6.1 tire & drivetrain simulation** directly inside GTA VI's physics substep (~90–150 Hz):
 
 - **Real Grip, Front Washout & Trail-Brake Rotation:** Tires build grip progressively up to a real **7–9° slip-angle peak** and genuinely **wash out & scrub speed** if you yank the wheel without loading the nose first. Roll in with 15–25% trail brake to load the fronts and pivot smoothly around the apex — literally steering the car with your pedals just like iRacing.
 - **250 Hz Self-Aligning Torque Force Feedback:** Driven straight from front-tire pneumatic + mechanical trail torque (NOT canned rumble), filtered through a 2nd-order Butterworth LPF, slew-rate limiter, soft-knee compressor, active damping, speed-progressive steering rack (~11:1 at speed, full lock for parking), one-key **`[A]` Auto-FFB**, and **WheelCheck LUT** CSV support.
@@ -140,9 +140,9 @@ Every car in the built-in **`F4` → `Car Spawner`** has its own hand-calibrated
 
 ## 4. Gallery Upload Order (`gta6-mods.fr/en/`)
 
-1. **Image 1 (Cover):** `docs/marketing/hero_banner.jpg` *(Redesigned Hero Cover — "It Drives Like iRacing")*
-2. **Image 2 (Features):** `docs/marketing/feature_showcase.jpg` *(Redesigned 3-Pillar Sim-Racer Feature Graphic)*
-3. **Image 3 (Wheel Map):** `docs/marketing/wheel_button_map.jpg` *(Logitech G923 / G920 Complete Button Map)*
+1. **Image 1 (Cover):** `docs/marketing/hero_banner.jpg` *(SIM VI Hero Cover — "Real Sim-Racing Physics for GTA VI.")*
+2. **Image 2 (Features):** `docs/marketing/feature_showcase.jpg` *(SIM VI 3-Pillar Sim-Racer Feature Graphic)*
+3. **Image 3 (Wheel Map):** `docs/marketing/wheel_button_map.jpg` *(Updated Logitech G923 / G920 Complete Button Map — `F4` Menu & Accurate LSB/RSB Pointers)*
 4. **Image 4 (In-Game Action):** *Pfister Comet S2 GT3 RS* trail braking into a Vice City corner in **Cockpit View** with the live scrolling **iRacing Input Trace HUD**.
 5. **Image 5 (`F4` Menu):** **`F4` open on `Wheel & FFB`** or **`CAR SPAWNER`** tab showing live clipping meters and the 26+ tuned car catalog.
 6. **Image 6 (Drift / Off-Road):** *Ubermacht Cypher (M2)* drifting or *Emperor Sultan* on Leonida gravel showing live `GRAVEL` / `WET` surface tag & pedal trace.
